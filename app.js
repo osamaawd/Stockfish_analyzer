@@ -99,9 +99,11 @@ function syncBoard() {
   });
   cg.setAutoShapes(shapes());
 }
+let hint = null; // { fen, uci } shown by the Best move button
 function shapes() {
-  if (!S.set.arrow) return [];
   const fen = curFen();
+  if (hint && hint.fen === fen) return [{ orig: hint.uci.slice(0, 2), dest: hint.uci.slice(2, 4), brush: 'green' }];
+  if (!S.set.arrow) return [];
   const l = S.live && S.live.fen === fen && S.live.lines[0];
   if (l && l.pv[0]) return [{ orig: l.pv[0].slice(0, 2), dest: l.pv[0].slice(2, 4), brush: 'paleBlue' }];
   const r = S.review, k = !S.var ? S.ply : -1;
@@ -174,7 +176,29 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------- rendering ----------
-function update() { syncBoard(); renderMoves(); renderVar(); renderPlayers(); renderJudge(); analyzeCurrent(); }
+function update() { if (hint && hint.fen !== curFen()) { hint = null; $('hint').hidden = true; } syncBoard(); renderMoves(); renderVar(); renderPlayers(); renderJudge(); analyzeCurrent(); }
+// Best move button: first tap shows the engine's best move here (arrow and text); a second tap plays it.
+function bestHere() {
+  const fen = curFen(), l = S.live && S.live.fen === fen && S.live.lines[0];
+  if (l && l.pv[0]) return { uci: l.pv[0], ev: l, depth: S.live.depth, src: 'live' };
+  const r = S.review;
+  if (r && !S.var && r.best[S.ply]) return { uci: r.best[S.ply], ev: r.evals[S.ply], depth: r.depth, src: 'review' };
+  return null;
+}
+$('bBest').onclick = () => {
+  const fen = curFen(), c = new Chess(fen);
+  if (c.isGameOver()) { toast('The game is over in this position'); return; }
+  // second tap: play the move that is being shown
+  if (hint && hint.fen === fen) { const u = hint.uci; hint = null; $('hint').hidden = true; playUcis([u]); return; }
+  const b = bestHere();
+  if (!b) { toast(S.engineOn ? 'Stockfish is still thinking, try again in a moment' : 'Turn the engine on, or review the game, to get the best move'); return; }
+  hint = { fen, uci: b.uci };
+  const san = sanLine(fen, [b.uci], 1)[0];
+  $('hint').innerHTML = `<span>Best move: <b>${esc(san ? san.san : b.uci)}</b> (${fmtEval(b.ev)}, depth ${b.depth})</span><button id="bPlayBest">Play it</button>`;
+  $('hint').hidden = false;
+  $('bPlayBest').onclick = () => $('bBest').onclick();
+  cg.setAutoShapes(shapes());
+};
 // What the review says about the move that led to the current position, plus a badge on its square.
 function renderJudge() {
   const r = S.review, el = $('judge'), sb = $('sqbadge');
@@ -323,6 +347,20 @@ $('lines').onclick = e => {
 
 // ---------- review ----------
 let reviewToken = 0;
+// Reviews are saved on this device (last 12 games), so reopening a game shows its review at once.
+const gameKey = () => S.startFen + '|' + S.moves.map(m => m.uci).join(' ');
+function saveReviewCache() {
+  const all = store.get('reviews', {}), key = gameKey();
+  delete all[key]; all[key] = S.review;
+  const keys = Object.keys(all); while (keys.length > 12) delete all[keys.shift()];
+  store.set('reviews', all);
+}
+function restoreReview() {
+  const r = S.moves.length ? store.get('reviews', {})[gameKey()] : null;
+  if (!r || !r.judg || r.judg.length !== S.moves.length) return false;
+  S.review = r; update(); renderReview();
+  return true;
+}
 // A piece sacrifice: after the move and the engine's best reply and follow-up (two plies), the mover is down at
 // least 2 points of material (a piece for a pawn, the exchange, or more) compared with before the move.
 // Checkmate delivered within those plies with less material also counts (e.g. a queen sacrifice before mate).
@@ -420,6 +458,7 @@ async function runReview() {
   });
   const wins = evals.map(winPercent);
   S.review = { evals, best, judg, wins, depth, deep, workers, opening, rechecked: list.length, acc: gameAccuracy(wins, S.moves[0].color) };
+  saveReviewCache();
   S.reviewing = false;
   $('rprog').hidden = true; $('bReview').disabled = false;
   update(); renderReview();
@@ -500,6 +539,7 @@ function loadGame(pgn) {
   const hist = c.history({ verbose: true }), headers = c.getHeaders();
   resetGame(headers, hist.length ? hist[0].before : c.fen(), hist.map(pack));
   store.set('pgn', pgn);
+  restoreReview();
   return true;
 }
 function loadText(text) {
@@ -588,11 +628,12 @@ async function cdcLastGame(user) {
 }
 let cdcBusy = false;
 // The installed copy (GitHub Pages, Termux) runs under its own service worker; the claude.ai viewer does not allow one.
-const installed = () => /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || !!(navigator.serviceWorker && navigator.serviceWorker.controller);
-async function analyseLastCdc() {
+const installed = () => /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || !!self.crossOriginIsolated || !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+// auto: called when the app opens (no username prompt; a game already reviewed is shown, not reviewed again)
+async function analyseLastCdc(auto) {
   if (cdcBusy) return;
   const user = S.set.cdcUser;
-  if (!user) { askUser(); return; }
+  if (!user) { if (!auto) askUser(); return; }
   cdcBusy = true; $('bCdc').disabled = true;
   const btnText = $('bCdc').textContent; $('bCdc').textContent = 'Fetching from chess.com…';
   try {
@@ -606,13 +647,15 @@ async function analyseLastCdc() {
     $('cdcNote').textContent = `Loaded ${g.white.username} – ${g.black.username}${when ? ', ' + when : ''}.`;
     $('pgnIn').value = g.pgn;
     showTab('review');
-    runReview();
+    if (S.review) $('cdcNote').textContent += ' Showing the saved review.';
+    else runReview();
   } catch (e) {
     if (e.code === 404) { toast(`chess.com has no player named "${user}"`); askUser(); }
     else if (e instanceof TypeError) $('cdcNote').textContent = !installed()
       ? 'This page cannot contact chess.com from inside claude.ai. Use the installed version (GitHub Pages or Termux), or paste the game in the Load tab.'
       : 'Could not reach chess.com. Check the internet connection and try again.';
-    else toast(e.message);
+    else if (!auto) toast(e.message);
+    else $('cdcNote').textContent = e.message;
   } finally { cdcBusy = false; $('bCdc').disabled = false; $('bCdc').textContent = btnText; }
 }
 function askUser() {
@@ -626,7 +669,7 @@ $('userForm').onsubmit = e => {
   S.set.cdcUser = v; store.set('set', S.set); $('userDlg').hidden = true; renderCdcButton(); analyseLastCdc();
 };
 $('userCancel').onclick = () => { $('userDlg').hidden = true; };
-$('bCdc').onclick = analyseLastCdc;
+$('bCdc').onclick = () => analyseLastCdc(false);
 $('bCdcUser').onclick = askUser;
 function renderCdcButton() {
   $('bCdc').textContent = S.set.cdcUser ? `Analyse ${S.set.cdcUser}'s last chess.com game` : 'Analyse my last chess.com game';
@@ -648,6 +691,7 @@ $('sThreads').innerHTML = Array.from({ length: MAX_THREADS }, (_, i) => `<option
 $('sThreads').value = String(S.set.threads); $('sThreads').disabled = !MT;
 $('threadNote').textContent = MT ? `This device reports ${CORES} processor cores. More threads search faster but drain the battery faster.`
   : 'Multi-core is off here: it works in the installed version (GitHub Pages or Termux), not inside claude.ai or from a file.';
+$('sAuto').checked = S.set.autoOpen !== false;
 $('sArrow').checked = S.set.arrow; $('sCoords').checked = S.set.coords; $('rDepth').value = String(S.set.rdepth);
 const saveSet = () => store.set('set', S.set);
 $('sDepth').onchange = e => { S.set.depth = +e.target.value; saveSet(); analyzeCurrent(); };
@@ -657,6 +701,7 @@ $('sThreads').onchange = e => {
   S.set.threads = +e.target.value; saveSet(); engine.setSticky('Threads', S.set.threads);
   status(`Engine ready · ${S.set.threads} thread${S.set.threads > 1 ? 's' : ''}`, true); analyzeCurrent();
 };
+$('sAuto').onchange = e => { S.set.autoOpen = e.target.checked; saveSet(); };
 $('sArrow').onchange = e => { S.set.arrow = e.target.checked; saveSet(); cg.setAutoShapes(shapes()); };
 $('sCoords').onchange = e => { S.set.coords = e.target.checked; saveSet(); cg.set({ coordinates: S.set.coords }); cg.redrawAll(); };
 
@@ -666,6 +711,8 @@ if (saved === '') resetGame({}, START, []);
 else if (saved && isFen(saved)) loadFen(saved);
 else if (!(saved && loadGame(saved))) loadGame(SAMPLE);
 renderGames([]);
+// Open on the latest chess.com game: review it if it is new, or show its saved review.
+if (S.set.cdcUser && S.set.autoOpen !== false && installed()) setTimeout(() => analyseLastCdc(true), 1200);
 // Offline install (works when served over https or localhost; ignored where service workers are not allowed).
 // Once the service worker controls the page it adds the headers for multi-core; reload once to pick them up.
 try {

@@ -1,0 +1,28 @@
+# Stockfish Game Analyzer - settings for Apache / cPanel hosting (e.g. quaeng.com/chess/)
+# Applies to this folder only; the rest of the website is not affected.
+
+# Correct file types for the engine and the install manifest
+AddType application/wasm .wasm
+AddType application/manifest+json .webmanifest
+AddType application/json .json
+
+<IfModule mod_headers.c>
+  # Lets the browser run Stockfish on all processor cores (SharedArrayBuffer needs these headers)
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Cross-Origin-Embedder-Policy "require-corp"
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+
+  # Always check for a new version of the app code; cache the big engine files
+  <FilesMatch "\.(html|js|json|webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "\.(wasm|woff2|png)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript text/javascript application/json application/wasm
+</IfModule>
+
+DirectoryIndex index.html

@@ -15,6 +15,14 @@ OPTION A - Free permanent hosting (recommended, about 10 minutes, once)
   6. Chrome menu (three dots) > "Add to Home screen" / "Install app".
   From then on it opens from its own icon and works with no internet.
 
+OPTION C - Your own website (cPanel / Apache, e.g. quaeng.com/chess/)
+  1. cPanel > File Manager > public_html > "+ Folder" > name it "chess".
+  2. Open the folder, Upload "Stockfish-Analyzer-website.zip", then right-click it > Extract.
+  3. Check that index.html and .htaccess are directly inside public_html/chess
+     (Settings (top right) > "Show Hidden Files" to see .htaccess). Delete the zip.
+  4. Open https://quaeng.com/chess/ . .htaccess turns on multi-core from the first visit.
+  Link it from your Products menu as a normal link (do not put it inside an iframe).
+
 OPTION B - Fully on the phone, no account (uses Termux)
   1. Install Termux (from F-Droid or Google Play).
   2. Copy this folder to the phone, e.g. Download/stockfish-analyzer.
@@ -30,6 +38,12 @@ chess.com button
   "Analyse my last chess.com game" asks for your chess.com username once, fetches your newest
   finished game from chess.com's public data (no password) and starts the review at once.
   It works in the installed version; claude.ai's viewer does not allow pages to contact chess.com.
+
+Opening the app
+  With a chess.com username saved (and "Open on my last chess.com game" on in Settings), the app
+  fetches your newest game when it opens and reviews it; a game already reviewed shows its saved
+  review at once. Reviews of your last 12 games are kept on the device.
+  Bulb button: shows the best move in the current position; tap it again to play it.
 
 Move labels
   Every reviewed move gets a chess.com-style label: Brilliant, Great, Best, Excellent, Good, Book,

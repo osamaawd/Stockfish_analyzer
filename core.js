@@ -1,0 +1,209 @@
+// Engine wrapper + evaluation maths. No DOM here, so it runs in the browser and in Node tests.
+// Scores from Stockfish are relative to the side to move; everything stored here is WHITE's point of view.
+
+export function parseInfo(line) {
+  if (!line.startsWith('info ') || line.indexOf(' pv ') < 0) return null;
+  const t = line.split(/\s+/);
+  const r = { multipv: 1, bound: false };
+  for (let i = 1; i < t.length; i++) {
+    const k = t[i];
+    if (k === 'depth') r.depth = +t[++i];
+    else if (k === 'seldepth') r.seldepth = +t[++i];
+    else if (k === 'multipv') r.multipv = +t[++i];
+    else if (k === 'nodes') r.nodes = +t[++i];
+    else if (k === 'nps') r.nps = +t[++i];
+    else if (k === 'time') r.time = +t[++i];
+    else if (k === 'score') {
+      const kind = t[++i], v = +t[++i];
+      if (kind === 'cp') r.cp = v; else if (kind === 'mate') r.mate = v;
+      if (t[i + 1] === 'lowerbound' || t[i + 1] === 'upperbound') { r.bound = true; i++; }
+    } else if (k === 'pv') { r.pv = t.slice(i + 1); break; }
+  }
+  if (r.depth === undefined || (r.cp === undefined && r.mate === undefined) || !r.pv || !r.pv.length) return null;
+  return r;
+}
+
+// Convert a side-to-move score to White's point of view.
+export function toWhite(info, turn) {
+  const s = turn === 'w' ? 1 : -1;
+  return info.mate !== undefined ? { mate: s * info.mate } : { cp: s * info.cp };
+}
+
+// lichess ceval winningChances.ts: mate -> cp equivalent, cp clamped to +-1000, logistic curve.
+const MULT = -0.00368208;
+export function evalToCp(ev) {
+  if (ev.mate !== undefined) {
+    if (ev.mate === 0) return 0;
+    return Math.sign(ev.mate) * (21 - Math.min(10, Math.abs(ev.mate))) * 100;
+  }
+  return ev.cp;
+}
+export function winChances(ev) { // White POV, range [-1, 1]
+  // Checkmate on the board counts as the +-1000 cp ceiling, as lichess does for accuracy.
+  const cp = ev.mateIn0 ? ev.mateIn0 * 1000 : null;
+  const x = Math.max(-1000, Math.min(1000, cp !== null ? cp : evalToCp(ev)));
+  return 2 / (1 + Math.exp(MULT * x)) - 1;
+}
+export const winPercent = ev => 50 + 50 * winChances(ev); // White POV, 0..100
+
+// lichess AccuracyPercent.fromWinPercents
+export function moveAccuracy(before, after) { // mover-POV win% before / after
+  if (after >= before) return 100;
+  const a = 103.1668100711649 * Math.exp(-0.04354415386753951 * (before - after)) - 3.166924740191411;
+  return Math.max(0, Math.min(100, a + 1)); // lila adds +1 "uncertainty bonus"
+}
+
+// lichess-style judgement from mover-POV winning-chance drop.
+export function judge(delta) {
+  if (delta >= 0.3) return 'blunder';
+  if (delta >= 0.2) return 'mistake';
+  if (delta >= 0.1) return 'inaccuracy';
+  return null;
+}
+
+const stdDev = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length); };
+
+// lila AccuracyPercent.gameAccuracy: volatility-weighted mean averaged with harmonic mean, per colour.
+// wins: White-POV win% for every position (index 0 = start), startColor: 'w' | 'b'
+export function gameAccuracy(wins, startColor) {
+  const n = wins.length - 1;
+  if (n < 1) return null;
+  const ws = Math.max(2, Math.min(8, Math.floor(n / 10)));
+  const windows = [];
+  for (let i = 0; i < Math.min(ws, wins.length) - 2; i++) windows.push(wins.slice(0, ws));
+  for (let i = 0; i + ws <= wins.length; i++) windows.push(wins.slice(i, i + ws));
+  if (wins.length < ws) windows.push(wins.slice());
+  const weights = windows.map(xs => Math.max(0.5, Math.min(12, stdDev(xs))));
+  const acc = { w: [], b: [] };
+  for (let i = 0; i < n; i++) {
+    const color = (i % 2 === 0) === (startColor === 'w') ? 'w' : 'b';
+    const prev = wins[i], next = wins[i + 1];
+    const a = color === 'w' ? moveAccuracy(prev, next) : moveAccuracy(100 - prev, 100 - next);
+    acc[color].push([a, weights[Math.min(i, weights.length - 1)]]);
+  }
+  const res = {};
+  for (const c of ['w', 'b']) {
+    const xs = acc[c];
+    if (!xs.length) { res[c] = null; continue; }
+    const wsum = xs.reduce((s, [, w]) => s + w, 0);
+    const weighted = xs.reduce((s, [a, w]) => s + a * w, 0) / wsum;
+    const harmonic = xs.length / xs.reduce((s, [a]) => s + 1 / Math.max(a, 1e-9), 0);
+    res[c] = (weighted + harmonic) / 2;
+  }
+  return res;
+}
+
+export function fmtEval(ev) {
+  if (!ev) return '…';
+  if (ev.mateIn0) return ev.mateIn0 > 0 ? '1-0' : '0-1';
+  if (ev.draw) return '½-½';
+  if (ev.mate !== undefined) return (ev.mate > 0 ? '+M' : '-M') + Math.abs(ev.mate);
+  const v = ev.cp / 100;
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
+}
+
+// UCI engine driver. `worker` needs postMessage(string) and an assignable onmessage.
+export class Engine {
+  // make(): returns a fresh worker. Used again if the engine ignores 'stop' (then it is restarted).
+  constructor(make) {
+    this.make = make;
+    this.restarts = 0;
+    this.next = null;      // queued search (latest wins)
+    this.sticky = {};      // options re-applied after a restart (e.g. Hash)
+    this._boot();
+  }
+  _boot() {
+    const worker = this.make();
+    this.w = worker;
+    this.job = null;       // running search
+    this.stopping = false;
+    this.waiters = [];
+    this.opts = {};
+    this.name = 'Stockfish';
+    this.w.onmessage = e => this._line(String(typeof e === 'string' ? e : e.data));
+    this.ready = this._init();
+  }
+  send(c) { this.w.postMessage(c); }
+  _wait(pred) { return new Promise(res => this.waiters.push({ pred, res })); }
+  async _init() {
+    // Resend 'uci' until answered: some builds drop commands sent before the WASM finished loading.
+    let got = false;
+    const ok = this._wait(l => l === 'uciok').then(() => (got = true));
+    for (let i = 0; !got && i < 30; i++) { this.send('uci'); await Promise.race([ok, new Promise(r => setTimeout(r, 1500))]); }
+    await ok;
+    for (const [k, v] of Object.entries(this.sticky)) this.setOption(k, v);
+    this.send('isready');
+    await this._wait(l => l === 'readyok');
+  }
+  setOption(name, value) {
+    if (this.opts[name] === value) return;
+    this.opts[name] = value;
+    this.send(`setoption name ${name} value ${value}`);
+  }
+  setSticky(name, value) { this.sticky[name] = value; } // applied before the next search
+  _line(line) {
+    for (const l of line.split('\n')) {
+      if (!l) continue;
+      if (l.startsWith('id name ')) this.name = l.slice(8);
+      this.waiters = this.waiters.filter(w => (w.pred(l) ? (w.res(l), false) : true));
+      const j = this.job;
+      if (!j) continue;
+      if (l.startsWith('info ')) {
+        const info = parseInfo(l);
+        if (!info || info.bound) continue;
+        const ev = toWhite(info, j.turn);
+        const line = { ...info, ...ev, multipv: info.multipv };
+        if (info.multipv === 1 && info.depth > j.depth) { j.depth = info.depth; j.lines = j.lines.filter(x => x.depth >= info.depth || x.multipv === 1); }
+        j.lines[info.multipv - 1] = line;
+        j.nodes = info.nodes; j.nps = info.nps;
+        if (!this.stopping && j.onInfo) j.onInfo(j);
+      } else if (l.startsWith('bestmove')) {
+        const bm = l.split(/\s+/)[1];
+        j.bestmove = bm === '(none)' ? null : bm;
+        j.cancelled = this.stopping && j.wasStopped;
+        this.job = null; this.stopping = false;
+        j.resolve(j);
+        this._start();
+      }
+    }
+  }
+  // Search a position. Returns a promise of the finished job (job.cancelled when superseded).
+  analyze({ fen, turn, depth = 18, multipv = 1, movetime, onInfo }) {
+    if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); }
+    let resolve; const p = new Promise(r => (resolve = r));
+    this.next = { fen, turn, maxDepth: depth, multipv, movetime, onInfo, resolve, lines: [], depth: 0 };
+    if (this.job) this._stopJob();
+    else this._start();
+    return p;
+  }
+  stop() {
+    if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); this.next = null; }
+    if (this.job) this._stopJob();
+  }
+  _stopJob() {
+    if (this.stopping) return;
+    const j = this.job;
+    this.stopping = true; j.wasStopped = true; this.send('stop');
+    // Watchdog: if no 'bestmove' arrives soon, the worker is busy and cannot read 'stop'. Restart it.
+    setTimeout(() => {
+      if (this.job !== j) return;
+      this.restarts++;
+      try { this.w.terminate && this.w.terminate(); } catch (e) {}
+      this.job = null; this.stopping = false; this.waiters = [];
+      j.cancelled = true; j.resolve(j);
+      this._boot();
+      this._start();
+    }, this.stopGrace || 1500);
+  }
+  async _start() {
+    if (this.job || !this.next) return;
+    const j = this.next; this.next = null; this.job = j;
+    await this.ready;
+    for (const [k, v] of Object.entries(this.sticky)) this.setOption(k, v);
+    this.setOption('MultiPV', j.multipv);
+    this.send(`position fen ${j.fen}`);
+    this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}`);
+  }
+  newGame() { this.send('ucinewgame'); }
+  terminate() { this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {} }
+}

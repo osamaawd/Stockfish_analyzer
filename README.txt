@@ -1,0 +1,45 @@
+STOCKFISH GAME ANALYZER - install on your phone
+================================================
+
+The app must be opened through a web address (https:// or http://localhost),
+not by tapping index.html in a file manager: browsers block the engine on
+file:// pages.
+
+OPTION A - Free permanent hosting (recommended, about 10 minutes, once)
+  1. Make a free account at github.com.
+  2. Create a new public repository, e.g. "stockfish-analyzer".
+  3. "Add file" > "Upload files": upload EVERYTHING from this folder,
+     keeping the lib/ and engine/ folders.
+  4. Settings > Pages > Source: "Deploy from a branch", branch "main", folder "/ (root)". Save.
+  5. After a minute, open https://YOUR-NAME.github.io/stockfish-analyzer/ in Chrome on the phone.
+  6. Chrome menu (three dots) > "Add to Home screen" / "Install app".
+  From then on it opens from its own icon and works with no internet.
+
+OPTION B - Fully on the phone, no account (uses Termux)
+  1. Install Termux (from F-Droid or Google Play).
+  2. Copy this folder to the phone, e.g. Download/stockfish-analyzer.
+  3. In Termux:
+       termux-setup-storage
+       pkg install python
+       cd ~/storage/downloads/stockfish-analyzer
+       python -m http.server 8080
+  4. In Chrome open http://localhost:8080 , then menu > "Add to Home screen".
+  After the first visit the app is cached; it also opens offline.
+
+chess.com button
+  "Analyse my last chess.com game" asks for your chess.com username once, fetches your newest
+  finished game from chess.com's public data (no password) and starts the review at once.
+  It works in the installed version; claude.ai's viewer does not allow pages to contact chess.com.
+
+Speed
+  - Game review runs several Stockfish engines in parallel (one per spare core), in every version.
+  - Live analysis uses all cores (multi-threaded Stockfish) in the installed version
+    (Option A or B). The first time you open it, the page reloads itself once to switch this on.
+    Settings > Threads lets you choose how many cores to use.
+
+Files
+  index.html, app.js, core.js         the app
+  lib/                                board (chessground, GPL-3.0) and rules (chess.js, BSD-2)
+  engine/                             Stockfish 19 Lite WebAssembly, single- and multi-threaded (GPL-3.0, see COPYING.txt)
+  fonts/                              Inter and Barlow Condensed (SIL Open Font License)
+  sw.js, manifest.webmanifest, icons  offline install

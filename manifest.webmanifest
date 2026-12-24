@@ -1,0 +1,15 @@
+{
+  "name": "Stockfish Game Analyzer",
+  "short_name": "Stockfish",
+  "description": "Offline chess game analysis with Stockfish 19",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14281f",
+  "theme_color": "#14281f",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

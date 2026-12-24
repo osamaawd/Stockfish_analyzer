@@ -1,6 +1,6 @@
 import { Chess } from './lib/chess.js';
 import { Chessground } from './lib/chessground.js';
-import { Engine, fmtEval, winChances, winPercent, judge, gameAccuracy } from './core.js';
+import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material } from './core.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,9 +19,29 @@ const SAMPLE = `[Event "Paris"]
 1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7
 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7
 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
-const GLYPH = { inaccuracy: '?!', mistake: '?', blunder: '??' };
-const NAG = { inaccuracy: '$6', mistake: '$2', blunder: '$4' };
-const LABEL = { inaccuracy: 'Inaccuracy', mistake: 'Mistake', blunder: 'Blunder' };
+const CI = CLASS_INFO;
+const ERR = new Set(['inaccuracy', 'mistake', 'miss', 'blunder']);
+const KEY = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
+const badge = (c, big) => c && CI[c] ? `<span class="cls${big ? ' big' : ''}" style="background:${CI[c].color}" title="${CI[c].label}">${CI[c].glyph}</span>` : '';
+const epd = f => f.split(' ').slice(0, 4).join(' ');
+let BOOK = null; // { n: [[eco, name]], p: { epd: nameIndex | -1 } } from lichess's CC0 opening list
+async function loadBook() {
+  if (BOOK) return BOOK;
+  try { BOOK = await (await fetch('openings.json')).json(); } catch (e) { BOOK = { n: [], p: {} }; }
+  return BOOK;
+}
+// Book moves: the unbroken run from the standard start that stays inside the opening list; and the opening's name.
+function bookInfo(B) {
+  const isBook = [], fens = S.moves.map(m => m.after);
+  let name = null;
+  if (S.startFen === START) for (let k = 0; k < fens.length; k++) {
+    const idx = B.p[epd(fens[k])];
+    if (idx === undefined) break;
+    isBook[k] = true;
+    if (idx >= 0) name = B.n[idx];
+  }
+  return { isBook, opening: name ? { eco: name[0], name: name[1] } : null };
+}
 
 const S = {
   headers: {}, startFen: START, moves: [], ply: 0, var: null, games: [],
@@ -62,7 +82,7 @@ const cg = Chessground($('board'), {
 });
 new ResizeObserver(() => cg.redrawAll()).observe($('board'));
 
-const pack = r => ({ san: r.san, uci: r.from + r.to + (r.promotion || ''), from: r.from, to: r.to, promotion: r.promotion, before: r.before, after: r.after, color: r.color });
+const pack = r => ({ captured: r.captured, san: r.san, uci: r.from + r.to + (r.promotion || ''), from: r.from, to: r.to, promotion: r.promotion, before: r.before, after: r.after, color: r.color });
 const inVar = () => S.var && S.var.i > 0;
 const curFen = () => inVar() ? S.var.moves[S.var.i - 1].after : S.ply ? S.moves[S.ply - 1].after : S.startFen;
 const curMove = () => inVar() ? S.var.moves[S.var.i - 1] : S.ply ? S.moves[S.ply - 1] : null;
@@ -154,7 +174,25 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------- rendering ----------
-function update() { syncBoard(); renderMoves(); renderVar(); renderPlayers(); analyzeCurrent(); }
+function update() { syncBoard(); renderMoves(); renderVar(); renderPlayers(); renderJudge(); analyzeCurrent(); }
+// What the review says about the move that led to the current position, plus a badge on its square.
+function renderJudge() {
+  const r = S.review, el = $('judge'), sb = $('sqbadge');
+  const k = !S.var && r ? S.ply - 1 : -1, j = k >= 0 ? r.judg[k] : null;
+  sb.hidden = !j;
+  if (!j) { el.hidden = true; return; }
+  const m = S.moves[k], num = +m.before.split(' ')[5];
+  const bm = ERR.has(j) || j === 'good' || j === 'excellent' ? r.best[k] && sanLine(m.before, [r.best[k]], 1)[0] : null;
+  const what = { brilliant: 'is brilliant', great: 'is a great move', best: 'is the best move', excellent: 'is excellent', good: 'is good',
+    book: 'is a book move', inaccuracy: 'is an inaccuracy', mistake: 'is a mistake', miss: 'is a miss', blunder: 'is a blunder' }[j];
+  el.innerHTML = `${badge(j, true)}<span><b>${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)}</b> ${what}${bm ? `. Best was <b>${esc(bm.san)}</b>` : ''}.</span>`;
+  el.hidden = false;
+  // badge in the top-right corner of the destination square
+  const f = m.to.charCodeAt(0) - 97, rk = +m.to[1] - 1, white = S.orient === 'white';
+  const col = white ? f : 7 - f, row = white ? 7 - rk : rk;
+  sb.style.left = `calc(${(col + 1) * 12.5}% - 16px)`; sb.style.top = `calc(${row * 12.5}% - 6px)`;
+  sb.style.background = CI[j].color; sb.textContent = CI[j].glyph; sb.title = CI[j].label;
+}
 
 function sanLine(fen, pv, max = 12) {
   const c = new Chess(fen), out = [];
@@ -176,7 +214,7 @@ function renderMoves() {
   let html = '', i = 0, num = firstNum;
   const cell = k => {
     if (k >= mv.length) return '<span></span>';
-    const j = r && r.judg[k], g = j && GLYPH[j] ? `<span class="g g-${j}">${GLYPH[j]}</span>` : '';
+    const g = r ? badge(r.judg[k]) : '';
     const ev = r ? `<span class="x">${fmtEval(r.evals[k + 1])}</span>` : '';
     return `<button data-ply="${k + 1}" class="${!S.var && S.ply === k + 1 ? 'cur' : ''}"><span>${esc(mv[k].san)}${g}</span>${ev}</button>`;
   };
@@ -285,6 +323,15 @@ $('lines').onclick = e => {
 
 // ---------- review ----------
 let reviewToken = 0;
+// A piece sacrifice: after the move and the engine's best reply and follow-up (two plies), the mover is down at
+// least 2 points of material (a piece for a pawn, the exchange, or more) compared with before the move.
+// Checkmate delivered within those plies with less material also counts (e.g. a queen sacrifice before mate).
+function isSacrifice(fenBefore, fenAfter, pv, color) {
+  const m0 = material(new Chess(fenBefore).board(), color);
+  const c = new Chess(fenAfter);
+  for (const u of pv.slice(0, 2)) { try { c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch (e) { break; } }
+  return material(c.board(), color) <= m0 - 2;
+}
 async function runReview() {
   if (!S.moves.length) { toast('Load a game first'); return; }
   if (engineFailed) { toast('The engine is not available'); return; }
@@ -304,20 +351,24 @@ async function runReview() {
   const endPool = () => { pool.forEach(e => e.terminate()); if (S.pool === pool) S.pool = null; };
   S.pool = pool;
   const fens = [S.startFen, ...S.moves.map(m => m.after)], n = S.moves.length;
-  const evals = [], best = [], deep = Math.min(depth + 6, 26);
+  const evals = [], best = [], pvs = [], alts = [], deep = Math.min(depth + 6, 26);
   let t0 = Date.now();
   // Evaluate position i at depth d with engine eng. Returns false if the review was cancelled.
   const evalPos = async (eng, i, d) => {
     for (;;) {
       if (token !== reviewToken) return false;
       const c = new Chess(fens[i]), term = terminalEval(c);
-      if (term) { evals[i] = term; best[i] = null; return true; }
-      const j = await eng.analyze({ fen: fens[i], turn: c.turn(), depth: d, multipv: 1 });
+      if (term) { evals[i] = term; best[i] = null; pvs[i] = []; alts[i] = null; return true; }
+      // Two lines: the best move, and the second best (needed to recognise "only move" Great moves).
+      const j = await eng.analyze({ fen: fens[i], turn: c.turn(), depth: d, multipv: 2 });
       if (token !== reviewToken) return false;
       if (j.cancelled) continue;
       const l = j.lines[0];
-      evals[i] = l ? (l.mate !== undefined ? { mate: l.mate } : { cp: l.cp }) : { cp: 0 };
+      const ev = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
+      evals[i] = l ? ev(l) : { cp: 0 };
       best[i] = j.bestmove;
+      pvs[i] = l ? l.pv : [];
+      alts[i] = j.lines[1] ? ev(j.lines[1]) : null;
       return true;
     }
   };
@@ -354,13 +405,21 @@ async function runReview() {
   const list = [...recheck].sort((a, b) => a - b);
   if (!(await runAll(list, deep, k => prog(n + 1 + k / list.length * n / 4, `Re-checking ${k} of ${list.length} key positions · depth ${deep}${eng}`)))) { endPool(); return; }
   endPool();
-  const judg = S.moves.map((m, k) => {
-    const d = drop(k);
-    if (best[k] === m.uci) return d < 0.1 ? 'best' : null;
-    return judge(d);
+  const { isBook, opening } = bookInfo(await loadBook());
+  const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
+  const judg = [];
+  S.moves.forEach((m, k) => {
+    const c = m.color, pos = new Chess(fens[k]), prev = S.moves[k - 1];
+    judg[k] = classifyMove({
+      before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : null,
+      isBest: best[k] === m.uci, book: !!isBook[k], forced: pos.moves().length === 1,
+      sacrifice: isSacrifice(fens[k], fens[k + 1], pvs[k + 1] || [], c),
+      recapture: !!(prev && prev.captured && prev.to === m.to),
+      prevBad: !!(prev && ['mistake', 'blunder', 'miss'].includes(judg[k - 1])),
+    });
   });
   const wins = evals.map(winPercent);
-  S.review = { evals, best, judg, wins, depth, deep, workers, rechecked: list.length, acc: gameAccuracy(wins, S.moves[0].color) };
+  S.review = { evals, best, judg, wins, depth, deep, workers, opening, rechecked: list.length, acc: gameAccuracy(wins, S.moves[0].color) };
   S.reviewing = false;
   $('rprog').hidden = true; $('bReview').disabled = false;
   update(); renderReview();
@@ -379,8 +438,7 @@ function renderReview() {
   if (!r) { out.innerHTML = `<p class="empty">No review yet. Load a game, then tap Review game.</p>`; return; }
   const cnt = c => k => r.judg.filter((j, i) => j === k && S.moves[i].color === c).length;
   const W = cnt('w'), B = cnt('b');
-  const rows = [['Best move', 'best'], ['Inaccuracies ?!', 'inaccuracy'], ['Mistakes ?', 'mistake'], ['Blunders ??', 'blunder']];
-  const moments = r.judg.map((j, i) => ({ j, i })).filter(x => GLYPH[x.j]);
+  const moments = r.judg.map((j, i) => ({ j, i })).filter(x => KEY.has(x.j));
   out.innerHTML = `
     <div class="sum">
       <div class="card"><b>${r.acc.w != null ? r.acc.w.toFixed(1) + '%' : '–'}</b><span>${esc(nameOf('w'))} accuracy</span></div>
@@ -388,15 +446,16 @@ function renderReview() {
     </div>
     <div class="fig" id="graph" role="img" aria-label="Evaluation graph"><svg></svg></div>
     <p class="note" style="margin-top:2px">White's winning chances move by move. Tap the graph to jump to a move.</p>
-    <table class="cnt"><thead><tr><th></th><th>White</th><th>Black</th></tr></thead><tbody>
-      ${rows.map(([t, k]) => `<tr><td class="${k === 'best' ? 'g-best' : 'g-' + k}">${t}</td><td>${W(k)}</td><td>${B(k)}</td></tr>`).join('')}
+    ${r.opening ? `<p class="opening"><b>${esc(r.opening.eco)}</b> ${esc(r.opening.name)}</p>` : ''}
+    <table class="cnt"><thead><tr><th></th><th>${esc(nameOf('w'))}</th><th>${esc(nameOf('b'))}</th></tr></thead><tbody>
+      ${CLASSES.map(k => `<tr><td>${badge(k)} ${CI[k].label}</td><td>${W(k)}</td><td>${B(k)}</td></tr>`).join('')}
     </tbody></table>
     <h2 style="font-size:19px">Key moments</h2>
     <div class="km">${moments.length ? moments.map(({ j, i }) => {
       const m = S.moves[i], num = +m.before.split(' ')[5], bm = r.best[i] && sanLine(m.before, [r.best[i]], 1)[0];
-      return `<button data-ply="${i + 1}"><b class="g-${j}">${LABEL[j]}</b><span>${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)}${GLYPH[j]} (${fmtEval(r.evals[i])} → ${fmtEval(r.evals[i + 1])})${bm ? ` · best was <b>${esc(bm.san)}</b>` : ''}</span></button>`;
-    }).join('') : '<p class="empty">No inaccuracies, mistakes or blunders found.</p>'}</div>
-    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at depth ${r.deep}. Judgements and accuracy use lichess's formulas, so scores are comparable to lichess but can differ slightly because the search depth differs.</p>`;
+      return `<button data-ply="${i + 1}">${badge(j)}<span><b style="color:${CI[j].color}">${CI[j].label}</b> ${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)} (${fmtEval(r.evals[i])} → ${fmtEval(r.evals[i + 1])})${bm && ERR.has(j) ? ` · best was <b>${esc(bm.san)}</b>` : ''}</span></button>`;
+    }).join('') : '<p class="empty">No brilliant or great moves, and no inaccuracies, mistakes or blunders.</p>'}</div>
+    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at depth ${r.deep}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
   out.querySelector('.km').onclick = e => { const b = e.target.closest('button[data-ply]'); if (b) { gotoPly(+b.dataset.ply); showTab('analysis'); } };
   const fig = $('graph'), svg = fig.querySelector('svg');
   const draw = () => {
@@ -404,7 +463,7 @@ function renderReview() {
     if (!Wd || n < 1) return;
     const x = i => i / n * Wd, y = w => H - w / 100 * H;
     const pts = r.wins.map((w, i) => `${x(i).toFixed(1)},${y(w).toFixed(1)}`).join(' ');
-    const dots = r.judg.map((j, i) => (j === 'mistake' || j === 'blunder') ? `<circle cx="${x(i + 1)}" cy="${y(r.wins[i + 1])}" r="4" fill="${j === 'blunder' ? '#e0473a' : '#e0822f'}" stroke="#fff" stroke-width="1.2"/>` : '').join('');
+    const dots = r.judg.map((j, i) => ['brilliant', 'great', 'mistake', 'miss', 'blunder'].includes(j) ? `<circle cx="${x(i + 1)}" cy="${y(r.wins[i + 1])}" r="4.5" fill="${CI[j].color}" stroke="#fff" stroke-width="1.2"/>` : '').join('');
     const cur = !S.var ? `<line x1="${x(S.ply)}" x2="${x(S.ply)}" y1="0" y2="${H}" stroke="#6fd39a" stroke-width="2"/>` : '';
     svg.innerHTML = `<polygon points="0,${H} ${pts} ${Wd},${H}" fill="#f4f1ea"/><line x1="0" x2="${Wd}" y1="${H / 2}" y2="${H / 2}" stroke="#888" stroke-dasharray="3 4"/>${cur}${dots}`;
   };
@@ -473,6 +532,7 @@ function pgnText(annotate) {
   const h = Object.assign({}, S.headers);
   if (S.startFen !== START) { h.SetUp = '1'; h.FEN = S.startFen; }
   if (!h.Result) h.Result = '*';
+  if (annotate && S.review && S.review.opening) { h.ECO = S.review.opening.eco; h.Opening = S.review.opening.name; }
   if (annotate && S.review) h.Annotator = `Stockfish 19 Lite, depth ${S.review.depth}`;
   const head = Object.entries(h).map(([k, v]) => `[${k} "${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`).join('\n');
   const toks = [], r = annotate ? S.review : null;
@@ -483,10 +543,11 @@ function pgnText(annotate) {
     afterComment = false;
     toks.push(m.san);
     if (r) {
-      const j = r.judg[i];
-      if (NAG[j]) toks.push(NAG[j]);
+      const j = r.judg[i], nag = j && CI[j].nag;
+      if (nag) toks.push(nag);
       let cm = evalTag(r.evals[i + 1]);
-      if (NAG[j] && r.best[i]) { const b = sanLine(m.before, [r.best[i]], 1)[0]; if (b) cm += ` ${LABEL[j]}. ${b.san} was best.`; }
+      if (j && j !== 'best' && j !== 'book') cm += ` ${CI[j].label}.`;
+      if (ERR.has(j) && r.best[i]) { const b = sanLine(m.before, [r.best[i]], 1)[0]; if (b) cm += ` ${b.san} was best.`; }
       if (cm.trim()) { toks.push(`{ ${cm.trim()} }`); afterComment = true; }
     }
   });

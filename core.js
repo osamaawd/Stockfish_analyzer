@@ -207,3 +207,48 @@ export class Engine {
   newGame() { this.send('ucinewgame'); }
   terminate() { this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {} }
 }
+
+// ---------- chess.com-style move classification ----------
+// chess.com publishes its thresholds on "expected points" lost (1.00 = sure win, 0.00 = sure loss), but not its
+// rating-based expected-points curve. Here expected points = lichess win% / 100 (rating-independent).
+export const CLASSES = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
+export const CLASS_INFO = {
+  brilliant: { label: 'Brilliant', glyph: '!!', nag: '$3', color: '#1baca6' },
+  great: { label: 'Great', glyph: '!', nag: '$1', color: '#5c8bb0' },
+  best: { label: 'Best', glyph: '★', nag: '', color: '#81b64c' },
+  excellent: { label: 'Excellent', glyph: '✓', nag: '', color: '#81b64c' },
+  good: { label: 'Good', glyph: '✓', nag: '', color: '#95b776' },
+  book: { label: 'Book', glyph: '≡', nag: '', color: '#a88865' },
+  inaccuracy: { label: 'Inaccuracy', glyph: '?!', nag: '$6', color: '#f7c631' },
+  mistake: { label: 'Mistake', glyph: '?', nag: '$2', color: '#ffa459' },
+  miss: { label: 'Miss', glyph: '✗', nag: '$2', color: '#ff7769' },
+  blunder: { label: 'Blunder', glyph: '??', nag: '$4', color: '#fa412d' },
+};
+export const EP_THRESHOLDS = { excellent: 0.02, good: 0.05, inaccuracy: 0.10, mistake: 0.20 };
+
+// Inputs are expected points from the MOVER's point of view (0..1):
+//   before: best play from the position; after: after the move played; alt: the engine's second-best move (or null)
+// flags: isBest (played = engine's first choice), book, sacrifice (a good piece sacrifice), recapture,
+//        prevBad (opponent's previous move was a mistake/blunder/miss), forced (only one legal move)
+export function classifyMove({ before, after, alt, isBest, book, sacrifice, recapture, prevBad, forced }) {
+  if (book) return 'book';
+  const loss = Math.max(0, before - after);
+  if (forced) return 'best';
+  // Brilliant: a good piece sacrifice; best or nearly best; not bad afterwards; not already completely winning anyway.
+  if (sacrifice && loss < EP_THRESHOLDS.excellent && after >= 0.5 && (alt == null || alt < 0.9)) return 'brilliant';
+  // Great: the only good move. Alternatives lose a lot, and the move matters (not a plain recapture, not already won).
+  if (isBest && alt != null && before - alt >= 0.15 && alt < 0.85 && !recapture) return 'great';
+  if (isBest) return 'best';
+  let c = loss < EP_THRESHOLDS.excellent ? 'excellent' : loss < EP_THRESHOLDS.good ? 'good'
+    : loss < EP_THRESHOLDS.inaccuracy ? 'inaccuracy' : loss < EP_THRESHOLDS.mistake ? 'mistake' : 'blunder';
+  // Miss: the opponent had just erred, there was an advantage to take, and this move threw a real part of it away.
+  if (prevBad && before >= 0.6 && (c === 'mistake' || c === 'blunder' || c === 'inaccuracy') && after < before - 0.1) c = 'miss';
+  return c;
+}
+
+const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export function material(board, color) { // board: chess.js board() rows
+  let s = 0;
+  for (const row of board) for (const sq of row) if (sq) s += (sq.color === color ? 1 : -1) * VAL[sq.type];
+  return s;
+}

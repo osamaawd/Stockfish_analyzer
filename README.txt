@@ -31,6 +31,10 @@ chess.com button
   finished game from chess.com's public data (no password) and starts the review at once.
   It works in the installed version; claude.ai's viewer does not allow pages to contact chess.com.
 
+Move labels
+  Every reviewed move gets a chess.com-style label: Brilliant, Great, Best, Excellent, Good, Book,
+  Inaccuracy, Mistake, Miss, Blunder. Book moves and opening names come from lichess's CC0 opening list.
+
 Speed
   - Game review runs several Stockfish engines in parallel (one per spare core), in every version.
   - Live analysis uses all cores (multi-threaded Stockfish) in the installed version

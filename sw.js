@@ -3,7 +3,7 @@
 // 2) Adds the Cross-Origin-Opener/Embedder-Policy headers that browsers require before a page may use
 //    SharedArrayBuffer, which the multi-threaded Stockfish build needs. Static hosts such as
 //    GitHub Pages cannot send these headers themselves, so the service worker adds them.
-const CACHE = 'sfa-v6';
+const CACHE = 'sfa-v7';
 const FILES = ['./', './index.html', './app.js', './core.js', './explain.js', './manifest.webmanifest', './openings.json', './icon-192.png', './icon-512.png',
   './lib/chess.js', './lib/chessground.js', './lib/chessground.css', './fonts/fonts.css',
   './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-500-normal.woff2', './fonts/inter-latin-600-normal.woff2',

@@ -275,9 +275,8 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="userCancel">Cancel</button><button class="btn" type="submit">Analyse</button></div>
 </form></div>
 <style>
-.edbox,.edbox *{box-sizing:border-box}
-.edbox{height:auto;background:var(--paper);border-radius:14px;padding:14px;width:min(96vw,440px);max-height:96vh;overflow:auto;display:grid;gap:10px}
-.edbox h2{margin:0}#edBoard{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:4px;overflow:hidden;width:min(100%,56vh);margin:auto}
+.edbox{background:var(--paper);border-radius:14px;padding:14px;width:min(96vw,440px);max-height:96vh;max-height:96dvh;overflow:auto;display:flex;flex-direction:column;gap:10px}.edbox>*{flex:none}
+.edbox h2{margin:0}#edBoard{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:4px;overflow:hidden;width:min(100%,50vh);margin:0 auto}
 #edBoard button{aspect-ratio:1;border:0;padding:0;cursor:pointer}#edBoard .lt{background:#f0d9b5}#edBoard .dk{background:#b58863}
 #edBoard button:nth-child(n){position:relative}#edBoard piece,#edTools piece{position:static!important;display:block;width:100%!important;height:100%!important;background-size:cover;pointer-events:none}
 #edTools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}#edTools button{aspect-ratio:1;border:1px solid var(--line);border-radius:8px;background:#d9c39c;color:#222;padding:0;font-size:12px;font-weight:600;cursor:pointer}
@@ -286,10 +285,10 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 .edbox select{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
 #edErr{color:var(--blun);font-size:14px;margin:0}#edErr:empty{display:none}.edbox .btn:disabled{opacity:.45}
 </style>
-<div class="dlg" id="edDlg" hidden role="dialog" aria-label="Set up a position"><div class="edbox cg-wrap">
+<div class="dlg" id="edDlg" hidden role="dialog" aria-label="Set up a position"><div class="edbox">
   <h2>Set up a position</h2>
-  <div id="edBoard"></div>
-  <div id="edTools"></div>
+  <div id="edBoard" class="cg-wrap"></div>
+  <div id="edTools" class="cg-wrap"></div>
   <div class="row"><select id="edTurn" aria-label="Side to move"><option value="w">White to move</option><option value="b">Black to move</option></select><button type="button" class="btn ghost" id="edClear">Clear</button><button type="button" class="btn ghost" id="edStart">Start position</button></div>
   <div class="row"><span class="note" style="margin:0">May castle:</span><label><input type="checkbox" id="edK">White O-O</label><label><input type="checkbox" id="edQ">White O-O-O</label><label><input type="checkbox" id="edk">Black O-O</label><label><input type="checkbox" id="edq">Black O-O-O</label></div>
   <input type="text" id="edFen" aria-label="FEN" spellcheck="false" autocapitalize="none">

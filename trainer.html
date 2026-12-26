@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chess opening trainer</title>
+<link rel="stylesheet" href="lib/chessground.css">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+/* VOICE a patient club coach; IDEA the coach's table: board on green baize, notes beside it; PICTURE the working board
+   COLOUR baize green, ivory, coral for errors; TYPE Barlow Condensed heads, Inter text; LAYOUT board left, coach right */
+:root{color-scheme:light dark;--felt:light-dark(#1d3a2c,#14281f);--bg:light-dark(#fbf8f0,#0d1813);--card:light-dark(#efeadc,#1a2a22);--ink:light-dark(#16261e,#ece7d9);--mute:light-dark(#55645b,#a3b0a8);--line:light-dark(#d5cdb8,#2f4138);--acc:light-dark(#1d6b48,#6fd39a);--bad:light-dark(#b8321f,#ff8a78);--on:#f4efe1}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:'Barlow Condensed',Inter,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+button,select{font:inherit;color:inherit}button{cursor:pointer}[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.in{max-width:1180px;margin:auto;padding-inline:16px}
+header{background:var(--felt);color:var(--on)}
+header .in{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding-block:14px}
+h1{font-size:30px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--on);min-height:44px;padding:0 12px;font-weight:600}
+nav [aria-pressed=true]{border-color:#e9c46a}
+.work{display:grid;gap:20px;padding-block:18px 36px}
+@media(min-width:760px){.work{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.left{position:sticky;top:12px;max-width:calc(100vh - 130px);width:100%;justify-self:end}}
+#board{width:100%;aspect-ratio:1;border-radius:4px;overflow:hidden}
+.cg-wrap coords{font:600 11px/1 Inter,sans-serif;opacity:1}.cg-wrap coords coord{color:rgba(40,25,10,.8)!important}
+.cg-wrap coords.ranks{left:3px;top:0;width:auto;height:100%}.cg-wrap coords.ranks coord{transform:none;padding-top:2px}
+.cg-wrap coords.files{left:0;bottom:0;width:100%;height:auto}.cg-wrap coords.files coord{text-align:right;padding:0 3px 2px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.b{min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.b.p{background:var(--felt);color:var(--on);border-color:var(--felt)}.b:disabled{opacity:.45;cursor:default}
+.ctl{margin-top:10px}.ctl .b{flex:1}
+.ops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}
+.ops button{border:1px solid var(--line);background:none;border-radius:8px;padding:8px 6px;font-weight:600;min-height:52px;line-height:1.25;font-size:15px}
+.ops small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
+.ops [aria-pressed=true]{background:var(--felt);color:var(--on)}.ops [aria-pressed=true] small{color:#c4d3ca}
+select{width:100%;min-height:46px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
+#coach{background:var(--card);border-radius:12px;padding:18px;margin-block:14px;min-height:190px}
+#coach h2{font-size:32px;margin-bottom:8px}#coach p{margin:0 0 10px}#coach p:last-child{margin:0}
+#coach .who{color:var(--mute);font-size:14px;margin-bottom:2px}.bad{color:var(--bad);font-weight:600}.good{color:var(--acc);font-weight:600}
+.mv{display:flex;flex-wrap:wrap;gap:2px;margin-top:12px}
+.mv button{border:0;background:none;border-radius:5px;padding:4px 6px;min-height:34px;font-size:15px}.mv button.on{background:var(--felt);color:var(--on)}.mv span{color:var(--mute);font-size:14px;align-self:center;margin-left:6px}
+ul{margin:8px 0;padding-left:20px}li{margin-bottom:5px}
+.dots{display:flex;flex-wrap:wrap;gap:5px}.dots button{width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:none;font-weight:600}
+.dots .ok{background:var(--acc);color:var(--bg)}.dots [aria-current=true]{outline:3px solid #d9a93a;outline-offset:1px}
+.ask{padding-block:36px}.ask h2{font-size:34px}.ask ol{padding-left:22px;max-width:68ch}.ask li{margin-bottom:10px}
+@media(max-width:759px){.work{gap:0}.work>section+section{display:flex;flex-direction:column}#coach{order:-1;min-height:0}#under{order:-1;margin-bottom:18px}}
+a{color:var(--acc)}
+@media(max-width:400px){.embed nav{flex-wrap:nowrap}.embed nav button{padding-inline:8px;font-size:14px;white-space:nowrap}}.embed header h1{display:none}.embed header .in{padding-block:0 10px}
+</style></head><body>
+<script>if(parent!==window)document.documentElement.classList.add('embed')</script>
+<header><div class="in"><h1>Opening trainer</h1><nav aria-label="Training type">
+<button data-m="learn" aria-pressed="true">Openings</button><button data-m="puzzle" aria-pressed="false">Common mistakes</button><button data-m="win" aria-pressed="false">Win it</button></nav></div></header>
+<main class="in work">
+<section class="left" aria-label="Board"><div id="board"></div><div class="row ctl" id="ctl"></div></section>
+<section aria-label="Coach"><div id="pick"></div><div id="coach" aria-live="polite"><h2>Loading the board</h2></div><div id="under"></div></section>
+</main>
+<section class="ask"><div class="in"><h2>Three questions before every move after move 10</h2>
+<ol><li><b>What did his last move attack or threaten?</b> Look at his checks first, then his captures.</li>
+<li><b>If I play this, what can he check or take?</b> Follow the long diagonals. A far-away bishop is easy to forget.</li>
+<li><b>What does my piece stop protecting when it leaves?</b> Watch for queens facing each other.</li></ol>
+<p>Save time by playing the first 8 moves from memory. Spend the time you save on moves 11 to 25.</p></div></section>
+<script type="module" src="v10/trainer.js"></script>
+</body></html>

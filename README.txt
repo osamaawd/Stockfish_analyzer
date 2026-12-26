@@ -16,9 +16,10 @@ OPTION A - Free permanent hosting (recommended, about 10 minutes, once)
   From then on it opens from its own icon and works with no internet.
 
 OPTION C - Your own website (cPanel / Apache, e.g. quaeng.com/chess/)
-  1. cPanel > File Manager > public_html > "+ Folder" > name it "chess".
-  2. Open the folder, Upload "Stockfish-Analyzer-website.zip", then right-click it > Extract.
-  3. Check that index.html and .htaccess are directly inside public_html/chess
+  1. cPanel > File Manager > open the folder of the website (for quaeng.com: www.quaeng.com).
+  2. Upload "Stockfish-Analyzer-website.zip" there, right-click it > Extract. It makes a folder named "chess"
+     (or updates the one that is there).
+  3. Check that index.html and .htaccess are directly inside chess, not in chess/chess
      (Settings (top right) > "Show Hidden Files" to see .htaccess). Delete the zip.
   4. Open https://quaeng.com/chess/ . .htaccess turns on multi-core from the first visit.
   Link it from your Products menu as a normal link (do not put it inside an iframe).
@@ -44,6 +45,15 @@ Opening the app
   fetches your newest game when it opens and reviews it; a game already reviewed shows its saved
   review at once. Reviews of your last 12 games are kept on the device.
   Bulb button: shows the best move in the current position; tap it again to play it.
+
+Screenshot
+  Explain tab > "From a screenshot", or paste / drop a picture. The app finds the board, reads the pieces and
+  opens the editor so you can check them. On Android, the installed app also appears in the Share menu.
+  Works with 2D boards from websites and apps, not with photos of a real board. Nothing is uploaded.
+
+Opening trainer
+  Button at the top: London System, Caro-Kann and Slav with a reason for every move, practice from memory,
+  puzzles, and winning positions to play out against Stockfish.
 
 Explain tab
   Tap "Set up a position" to place pieces or paste a FEN, or open the tab during any game. Play a move

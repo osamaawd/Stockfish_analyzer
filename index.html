@@ -37,6 +37,9 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 .top h1 small{font:500 12px Inter,sans-serif;opacity:.7;margin-left:6px}
 .status{font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.12);white-space:nowrap}
 .status.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#6fd39a;margin-right:6px;vertical-align:1px}
+.swap{border:1px solid rgba(255,255,255,.45);background:none;color:inherit;border-radius:8px;min-height:40px;padding:0 12px;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
+#trainer{position:fixed;left:0;right:0;bottom:0;top:0;border:0;width:100%;height:calc(100% - var(--tt,60px));z-index:40;background:var(--bg)}#trainer[hidden]{display:none}
+@media(max-width:520px){.top{gap:8px;flex-wrap:wrap}.top h1{flex:1 0 100%;font-size:20px}.top h1 small{display:none}.top .status{margin-left:auto}}
 .layout{display:grid;gap:14px;padding:12px max(3vw,10px) 40px;max-width:1240px;margin:0 auto}
 @media(min-width:900px){.layout{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start}.boardcol{position:sticky;top:10px;max-width:calc(100vh - 150px);justify-self:center;width:100%}}
 .player{display:flex;align-items:center;gap:8px;padding:4px 2px 4px 24px;font-weight:600;font-size:14px}
@@ -65,6 +68,7 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 </style>
 <header class="top">
   <h1>Stockfish Game Analyzer <small id="engname">Stockfish 19</small></h1>
+  <button class="swap" id="bTrainer" aria-expanded="false">Opening trainer</button>
   <span class="status" id="status">Loading engine…</span>
 </header>
 <main class="layout">
@@ -162,10 +166,11 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 #tab-explain .btn:disabled{opacity:.45}
 </style>
     <div class="panel" id="tab-explain" role="tabpanel" hidden>
-      <div class="row"><button class="btn" id="xEdit">Set up a position</button><button class="btn ghost" id="xBack">Take back</button><button class="btn ghost" id="xReply">Play the best reply</button>
+      <div class="row"><span class="btn file">From a screenshot<input type="file" id="xPic" accept="image/*" aria-label="Choose a screenshot of a chess position"></span><button class="btn ghost" id="xEdit">Set up a position</button><button class="btn ghost" id="xBack">Take back</button><button class="btn ghost" id="xReply">Play the best reply</button>
         <select id="xDepth" aria-label="Analysis depth"><option value="12">Quick</option><option value="16">Normal</option><option value="20">Deep</option></select></div>
       <div id="xNow" aria-live="polite"></div>
       <div id="xPos"></div>
+      <p class="note">You can also paste a screenshot (Ctrl+V) or drop it on this page. It is read on this device and never uploaded.</p>
       <p class="note">The explanations are written on this device from Stockfish's lines and from checks of attacks, exchanges and pins on the board. They cover concrete reasons best; the finer points of quiet moves can be missed.</p>
     </div>
 
@@ -221,6 +226,7 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
       <div class="row" style="margin-top:10px">
         <button class="btn" id="bLoad">Load</button>
         <span class="btn ghost file">Open .pgn file<input type="file" id="fileIn" accept=".pgn,.txt,application/x-chess-pgn,text/plain"></span>
+        <span class="btn ghost file">Open a screenshot<input type="file" id="lPic" accept="image/*" aria-label="Choose a screenshot of a chess position"></span>
         <button class="btn ghost" id="bSample">Sample game</button>
         <button class="btn ghost" id="bNew">Empty board</button>
       </div>
@@ -267,6 +273,7 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--felt);color:#f1ecdf;padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 #toast.show{opacity:1}
 </style>
+<iframe id="trainer" title="Opening trainer" hidden></iframe>
 <div class="dlg" id="promo" hidden><div class="box"><p>Promote to</p><button data-p="q" aria-label="Queen"></button><button data-p="r" aria-label="Rook"></button><button data-p="b" aria-label="Bishop"></button><button data-p="n" aria-label="Knight"></button></div></div>
 <div class="dlg" id="userDlg" hidden><form class="ubox" id="userForm">
   <label for="userIn" style="font-weight:600">Your chess.com username</label>
@@ -281,12 +288,19 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 #edBoard button:nth-child(n){position:relative}#edBoard piece,#edTools piece{position:static!important;display:block;width:100%!important;height:100%!important;background-size:cover;pointer-events:none}
 #edTools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}#edTools button{aspect-ratio:1;border:1px solid var(--line);border-radius:8px;background:#d9c39c;color:#222;padding:0;font-size:12px;font-weight:600;cursor:pointer}
 #edTools [aria-pressed=true]{outline:3px solid var(--acc);outline-offset:-1px}
+#edSeen{display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:12px;align-items:start}#edSeen[hidden]{display:none}#edPic{width:100%;border-radius:4px;display:block}#edSeen p{margin:0 0 8px;font-size:14px}#edSeen .btn{padding:6px 10px;font-size:13px;margin:0 6px 6px 0}
+#edBoard .un{box-shadow:inset 0 0 0 4px #ffd21f}
+.pbox{background:var(--paper);border-radius:14px;padding:14px;display:grid;gap:10px;width:fit-content;max-width:96vw}.pbox p{margin:0;font-size:15px;max-width:60ch}.pwrap{position:relative;width:fit-content;margin:auto;touch-action:none}.pwrap canvas{display:block}
+#picBox{position:absolute;cursor:move;touch-action:none;outline:3px solid #ffd21f;background:repeating-linear-gradient(90deg,rgba(255,210,31,.75) 0 1px,transparent 1px 12.5%),repeating-linear-gradient(0deg,rgba(255,210,31,.75) 0 1px,transparent 1px 12.5%)}
+#picBox i{position:absolute;width:44px;height:44px;margin:-22px}#picBox i::after{content:"";position:absolute;inset:11px;border-radius:50%;background:#ffd21f;border:2px solid #222}#picBox [data-h=tl]{left:0;top:0;cursor:nwse-resize}#picBox [data-h=tr]{left:100%;top:0;cursor:nesw-resize}#picBox [data-h=bl]{left:0;top:100%;cursor:nesw-resize}#picBox [data-h=br]{left:100%;top:100%;cursor:nwse-resize}
+#busy{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(0,0,0,.55);color:#fff;font:700 24px 'Barlow Condensed',sans-serif}#busy[hidden]{display:none}
 .edbox label{display:inline-flex;gap:6px;align-items:center;min-height:36px;font-size:14px}.edbox input[type=checkbox]{width:20px;height:20px;accent-color:var(--felt)}
 .edbox select{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
 #edErr{color:var(--blun);font-size:14px;margin:0}#edErr:empty{display:none}.edbox .btn:disabled{opacity:.45}
 </style>
 <div class="dlg" id="edDlg" hidden role="dialog" aria-label="Set up a position"><div class="edbox">
   <h2>Set up a position</h2>
+  <div id="edSeen" hidden><canvas id="edPic" role="img" aria-label="The board from your picture"></canvas><div><p id="edSeenTxt"></p><button type="button" class="btn ghost" id="edTurnBoard">Turn board around</button><button type="button" class="btn ghost" id="edArea">Adjust area</button></div></div>
   <div id="edBoard" class="cg-wrap"></div>
   <div id="edTools" class="cg-wrap"></div>
   <div class="row"><select id="edTurn" aria-label="Side to move"><option value="w">White to move</option><option value="b">Black to move</option></select><button type="button" class="btn ghost" id="edClear">Clear</button><button type="button" class="btn ghost" id="edStart">Start position</button></div>
@@ -295,6 +309,12 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   <p id="edErr" role="alert"></p>
   <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="edCancel">Cancel</button><button type="button" class="btn" id="edOk">Explain this position</button></div>
 </div></div>
+<div class="dlg" id="picDlg" hidden role="dialog" aria-label="Place the board area"><div class="pbox">
+  <p id="picMsg"></p>
+  <div class="pwrap"><canvas id="picView"></canvas><div id="picBox" tabindex="0" aria-label="Board area. Arrow keys move it, plus and minus change the size"><i data-h="tl"></i><i data-h="tr"></i><i data-h="bl"></i><i data-h="br"></i></div></div>
+  <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="picCancel">Cancel</button><button type="button" class="btn" id="picOk">Read this area</button></div>
+</div></div>
+<div id="busy" role="status" hidden></div>
 <div id="toast" role="status"></div>
 <script>
 // If the app does not start (for example, files from two versions got mixed during an update), clear this app's
@@ -319,6 +339,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v9/app.js"></script>
+<script type="module" src="v10/app.js"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
+import { toGrey, locate, readBoard, loadModel, interpret, flipMap } from './vision.js';
 import { explainMove, overview, toThreat, passFen, ideas, phrase, walk, standing, materialText, evFor } from './explain.js';
 import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material } from './core.js';
 
@@ -406,23 +407,102 @@ function edCheck(fen) {
   return '';
 }
 function edDraw() {
+  const seen = ED.pic; $('edSeen').hidden = !seen;
   const files = S.orient === 'white' ? 'abcdefgh' : 'hgfedcba', ranks = S.orient === 'white' ? '87654321' : '12345678';
-  $('edBoard').innerHTML = [...ranks].map(r => [...files].map(f => `<button type="button" data-q="${f + r}" aria-label="${f + r}${ED.map[f + r] ? ' ' + (ED.map[f + r][0] === 'w' ? 'white ' : 'black ') + PN[ED.map[f + r][1].toLowerCase()] : ''}" class="${('abcdefgh'.indexOf(f) + +r) % 2 ? 'dk' : 'lt'}">${edPiece(ED.map[f + r])}</button>`).join('')).join('');
+  $('edBoard').innerHTML = [...ranks].map(r => [...files].map(f => `<button type="button" data-q="${f + r}" aria-label="${f + r}${ED.map[f + r] ? ' ' + (ED.map[f + r][0] === 'w' ? 'white ' : 'black ') + PN[ED.map[f + r][1].toLowerCase()] : ''}" class="${('abcdefgh'.indexOf(f) + +r) % 2 ? 'dk' : 'lt'}${seen && seen.unsure.has(f + r) ? ' un' : ''}">${edPiece(ED.map[f + r])}</button>`).join('')).join('');
   $('edTools').innerHTML = ['wP', 'wN', 'wB', 'wR', 'wQ', 'wK', '', 'bP', 'bN', 'bB', 'bR', 'bQ', 'bK'].map(t => `<button type="button" data-t="${t}" aria-pressed="${ED.tool === t}" aria-label="${t ? (t[0] === 'w' ? 'White ' : 'Black ') + PN[t[1].toLowerCase()] : 'Eraser'}">${t ? edPiece(t) : 'Erase'}</button>`).join('');
   $('edTurn').value = ED.turn;
   const fen = edFen(), err = edCheck(fen);
   $('edFen').value = fen; $('edErr').textContent = err; $('edOk').disabled = !!err;
 }
-$('edBoard').onclick = e => { const b = e.target.closest('button'); if (!b) return; const q = b.dataset.q; if (!ED.tool || ED.map[q] === ED.tool) delete ED.map[q]; else ED.map[q] = ED.tool; edDraw(); };
+$('edBoard').onclick = e => { const b = e.target.closest('button'); if (!b) return; const q = b.dataset.q; if (ED.pic) ED.pic.unsure.delete(q); if (!ED.tool || ED.map[q] === ED.tool) delete ED.map[q]; else ED.map[q] = ED.tool; edDraw(); };
 $('edTools').onclick = e => { const b = e.target.closest('button'); if (b) { ED.tool = b.dataset.t; edDraw(); } };
 $('edTurn').onchange = e => { ED.turn = e.target.value; edDraw(); };
 for (const x of 'KQkq') $('ed' + x).onchange = edDraw;
-$('edClear').onclick = () => { ED.map = {}; edDraw(); };
-$('edStart').onclick = () => { edFromFen(START); edDraw(); };
+$('edClear').onclick = () => { ED.pic = null; ED.map = {}; edDraw(); };
+$('edStart').onclick = () => { ED.pic = null; edFromFen(START); edDraw(); };
 $('edFen').onchange = e => { const t = e.target.value.trim(); if (isFen(t)) { edFromFen(t); edDraw(); } else $('edErr').textContent = 'This is not a valid FEN.'; };
-$('xEdit').onclick = () => { edFromFen(curFen()); edDraw(); $('edDlg').hidden = false; };
+$('xEdit').onclick = () => { ED.pic = null; edFromFen(curFen()); edDraw(); $('edDlg').hidden = false; };
 $('edCancel').onclick = () => { $('edDlg').hidden = true; };
 $('edOk').onclick = () => { const f = edFen(); $('edDlg').hidden = true; if (loadFen(f)) { renderGames([]); showTab('explain'); } };
+
+// ---------- position from a picture (read on this device, never uploaded) ----------
+const PIC = { full: null, grey: null, model: null, box: null };
+async function pieceModel() {
+  if (!PIC.model) { const t = atob((await import('./pieces.js')).default), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); PIC.model = loadModel(a.buffer); }
+  return PIC.model;
+}
+function scaled(src, w0, h0, max) {
+  const k = Math.min(1, max / Math.max(w0, h0)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+const greyOf = c => toGrey(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+const breathe = () => new Promise(r => setTimeout(r, 40)); // lets the message appear before the work starts
+async function openPicture(file) {
+  if (!file) return;
+  busy('Looking for the board…');
+  try {
+    const url = URL.createObjectURL(file), im = new Image(); im.src = url;
+    try { await im.decode(); } catch (e) { toast('This file could not be opened as a picture'); return; } finally { URL.revokeObjectURL(url); }
+    PIC.full = scaled(im, im.naturalWidth, im.naturalHeight, 2600); await breathe();
+    PIC.grey = greyOf(PIC.full);
+    const b = locate(PIC.grey, greyOf(scaled(PIC.full, PIC.full.width, PIC.full.height, 700)));
+    if (b) await readPicture(b); else openCrop('No board was found by itself. Place the square exactly over the board.');
+  } catch (e) { toast('The picture could not be read: ' + e.message); } finally { busy(''); }
+}
+async function readPicture(b) {
+  busy('Reading the pieces…'); await breathe();
+  const sq = readBoard(await pieceModel(), PIC.grey, b), r = interpret(PIC.grey, b, sq);
+  PIC.box = b; ED.map = r.map; ED.pic = { unsure: new Set(r.unsure), turnSeen: !!r.turn };
+  S.orient = r.flipped ? 'black' : 'white'; store.set('orient', S.orient); syncBoard(); renderPlayers(); renderEvalBar();
+  ED.turn = r.turn || (r.flipped ? 'b' : 'w'); for (const x of 'KQkq') $('ed' + x).checked = true;
+  if (/is in check, so/.test(edCheck(edFen()))) { ED.turn = ED.turn === 'w' ? 'b' : 'w'; ED.pic.turnSeen = true; }
+  const c = $('edPic'); c.width = c.height = 480; c.getContext('2d').drawImage(PIC.full, b.x, b.y, b.size, b.size, 0, 0, 480, 480);
+  $('picDlg').hidden = true; edDraw(); edSeenNote(); $('edDlg').hidden = false; busy('');
+}
+function edSeenNote() {
+  const n = ED.pic.unsure.size, k = Object.keys(ED.map).length;
+  $('edSeenTxt').textContent = `${k} pieces read. ${n ? `Check the ${n === 1 ? 'yellow square' : `${n} yellow squares`}; I am less sure there.` : 'Compare it with your picture.'} ${ED.pic.turnSeen ? `It looks like ${ED.turn === 'w' ? "White's" : "Black's"} move.` : 'The picture does not show whose move it is, so please choose.'}`;
+}
+$('edTurnBoard').onclick = () => { ED.map = flipMap(ED.map); ED.pic.unsure = new Set(Object.keys(flipMap(Object.fromEntries([...ED.pic.unsure].map(q => [q, 1]))))); S.orient = S.orient === 'white' ? 'black' : 'white'; store.set('orient', S.orient); syncBoard(); renderPlayers(); renderEvalBar(); edDraw(); };
+$('edArea').onclick = () => { $('edDlg').hidden = true; openCrop('Place the square exactly over the board, edge to edge.'); };
+function busy(t) { $('busy').hidden = !t; $('busy').textContent = t; }
+// Placing the square by hand
+const CR = { x: 0, y: 0, s: 0, k: 1 };
+function openCrop(msg) {
+  $('picMsg').textContent = msg; $('picDlg').hidden = false;
+  const c = $('picView'), f = PIC.full, W = Math.min(innerWidth * 0.92 - 28, 620), H = innerHeight * 0.62; CR.k = Math.min(W / f.width, H / f.height);
+  c.width = Math.round(f.width * CR.k); c.height = Math.round(f.height * CR.k); c.getContext('2d').drawImage(f, 0, 0, c.width, c.height);
+  const b = PIC.box; CR.s = b ? b.size * CR.k : Math.min(c.width, c.height) * 0.9; CR.x = b ? b.x * CR.k : (c.width - CR.s) / 2; CR.y = b ? b.y * CR.k : (c.height - CR.s) / 2; drawCrop();
+}
+function drawCrop() {
+  const c = $('picView'); CR.s = Math.max(60, Math.min(CR.s, c.width, c.height)); CR.x = Math.max(0, Math.min(CR.x, c.width - CR.s)); CR.y = Math.max(0, Math.min(CR.y, c.height - CR.s));
+  Object.assign($('picBox').style, { left: CR.x + 'px', top: CR.y + 'px', width: CR.s + 'px', height: CR.s + 'px' });
+}
+$('picBox').onpointerdown = e => {
+  e.preventDefault(); const h = e.target.dataset.h, o = { ...CR }, X = e.clientX, Y = e.clientY, el = $('picBox'); el.setPointerCapture(e.pointerId);
+  el.onpointermove = m => {
+    const dx = m.clientX - X, dy = m.clientY - Y;
+    if (!h) { CR.x = o.x + dx; CR.y = o.y + dy; }
+    else { const L = h[1] === 'l', T = h[0] === 't', d = ((L ? -dx : dx) + (T ? -dy : dy)) / 2, c = $('picView'), room = Math.min(L ? o.x + o.s : c.width - o.x, T ? o.y + o.s : c.height - o.y); CR.s = Math.max(60, Math.min(o.s + d, room)); CR.x = L ? o.x + o.s - CR.s : o.x; CR.y = T ? o.y + o.s - CR.s : o.y; }
+    drawCrop();
+  };
+  el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; };
+};
+$('picBox').onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); CR.x += d[0]; CR.y += d[1]; } else if (e.key === '+') CR.s++; else if (e.key === '-') CR.s--; drawCrop(); };
+$('picCancel').onclick = () => { $('picDlg').hidden = true; };
+$('picOk').onclick = () => readPicture({ x: CR.x / CR.k, y: CR.y / CR.k, size: CR.s / CR.k, score: 1 }).catch(e => { busy(''); toast('The picture could not be read: ' + e.message); });
+for (const id of ['xPic', 'lPic']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; openPicture(f); };
+const picIn = l => [...(l || [])].map(i => i.getAsFile ? (i.kind === 'file' ? i.getAsFile() : null) : i).find(f => f && f.type.startsWith('image/'));
+document.addEventListener('paste', e => { const f = picIn(e.clipboardData && e.clipboardData.items); if (f) { e.preventDefault(); openPicture(f); } });
+document.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', e => { const f = picIn(e.dataTransfer && e.dataTransfer.files); if (f) { e.preventDefault(); openPicture(f); } });
+// Android: "Share" a screenshot to the installed app. sw.js stores it and opens the page with ?shared=1.
+const SHARED = /[?&]shared=1/.test(location.search);
+async function openShared() {
+  try { history.replaceState(null, '', './'); const c = await caches.open('sfa-share'), r = await c.match('picture'); if (r) { await c.delete('picture'); await openPicture(await r.blob()); } } catch (e) { toast('The shared picture could not be opened'); }
+}
 
 let evNow = null;
 function renderEvalBar() {
@@ -855,6 +935,25 @@ $('sAuto').onchange = e => { S.set.autoOpen = e.target.checked; saveSet(); };
 $('sArrow').onchange = e => { S.set.arrow = e.target.checked; saveSet(); cg.setAutoShapes(shapes()); };
 $('sCoords').onchange = e => { S.set.coords = e.target.checked; saveSet(); cg.set({ coordinates: S.set.coords }); cg.redrawAll(); };
 
+// ---------- opening trainer (its own page, shown inside the app) ----------
+function showTrainer(on) {
+  const f = $('trainer');
+  if (on && !f.src) f.src = 'trainer.html';
+  if (!on && !f.hidden && f.contentWindow) f.contentWindow.postMessage('trainer-pause', '*');
+  f.hidden = !on; placeTrainer();
+  if (on) { scrollTo(0, 0); document.querySelector('.top').style.cssText = 'position:relative;z-index:41'; if (!S.reviewing) { X.tok++; liveToken++; engine.stop(); } }
+  document.body.style.overflow = on ? 'hidden' : '';
+  $('bTrainer').textContent = on ? 'Back to analyzer' : 'Opening trainer'; $('bTrainer').setAttribute('aria-expanded', on);
+  if (!on) update();
+}
+$('bTrainer').onclick = () => showTrainer($('trainer').hidden);
+function placeTrainer() { const h = document.querySelector('.top').offsetHeight + 'px', f = $('trainer'); f.style.top = h; f.style.setProperty('--tt', h); }
+addEventListener('resize', () => { if (!$('trainer').hidden) placeTrainer(); });
+addEventListener('message', e => {
+  if (e.source !== $('trainer').contentWindow || !e.data || typeof e.data.trainerFen !== 'string' || !isFen(e.data.trainerFen)) return;
+  showTrainer(false); if (loadFen(e.data.trainerFen)) { renderGames([]); showTab('explain'); }
+});
+
 // ---------- start ----------
 const saved = store.get('pgn', null);
 if (saved === '') resetGame({}, START, []);
@@ -862,7 +961,8 @@ else if (saved && isFen(saved)) loadFen(saved);
 else if (!(saved && loadGame(saved))) loadGame(SAMPLE);
 renderGames([]);
 // Open on the latest chess.com game: review it if it is new, or show its saved review.
-if (S.set.cdcUser && S.set.autoOpen !== false && installed()) setTimeout(() => analyseLastCdc(true), 1200);
+if (SHARED) setTimeout(openShared, 0);
+else if (S.set.cdcUser && S.set.autoOpen !== false && installed()) setTimeout(() => analyseLastCdc(true), 1200);
 // Offline install (works when served over https or localhost; ignored where service workers are not allowed).
 // Once the service worker controls the page it adds the headers for multi-core; reload once to pick them up.
 try {
@@ -872,7 +972,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=9').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=10').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

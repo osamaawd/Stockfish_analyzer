@@ -3,17 +3,23 @@
 // 2) Adds the Cross-Origin-Opener/Embedder-Policy headers that browsers require before a page may use
 //    SharedArrayBuffer, which the multi-threaded Stockfish build needs. Static hosts such as
 //    GitHub Pages cannot send these headers themselves, so the service worker adds them.
-const CACHE = 'sfa-v7';
-const FILES = ['./', './index.html', './app.js', './core.js', './explain.js', './manifest.webmanifest', './openings.json', './icon-192.png', './icon-512.png',
+//
+// Updates: the code lives in a folder per version (v8/...). A page therefore always gets the code it was made for,
+// whatever mix of old and new files is saved on the device. For a new release, make a new folder and change VERSION.
+const VERSION = 'v8', CACHE = 'sfa-' + VERSION;
+const FILES = ['./index.html', ...['app', 'core', 'explain'].map(f => `./${VERSION}/${f}.js`), './manifest.webmanifest', './openings.json', './icon-192.png', './icon-512.png',
   './lib/chess.js', './lib/chessground.js', './lib/chessground.css', './fonts/fonts.css',
   './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-500-normal.woff2', './fonts/inter-latin-600-normal.woff2',
   './fonts/barlow-condensed-latin-600-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2',
   './engine/stockfish-19-lite-single.js', './engine/stockfish-19-lite-single.wasm',
   './engine/stockfish-19-lite.js', './engine/stockfish-19-lite.wasm'];
+const url = f => new URL(f, self.registration.scope).href;
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
+// 'reload' skips the browser's own HTTP cache, so an old file can never be saved as part of a new version.
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(url(f), { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  // Only this app's caches: other apps on the same domain have their own.
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('sfa-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 function isolate(r) {
@@ -24,18 +30,17 @@ function isolate(r) {
   h.set('Cross-Origin-Resource-Policy', 'same-origin');
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
 }
+const saved = async f => (await caches.open(CACHE)).match(f);
 
+// The page itself: newest from the network, or the saved one when offline or slower than 3 seconds.
+async function page(req) {
+  const copy = await saved(url('./index.html'));
+  const net = fetch(req.url, { cache: 'no-cache' }).then(r => r.ok ? r : copy || r);
+  if (!copy) return net;
+  return Promise.race([net.catch(() => copy), new Promise(r => setTimeout(() => r(copy), 3000))]);
+}
 self.addEventListener('fetch', e => {
-  const req = e.request;
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== location.origin) return;
-  // Cache first (works offline); refresh the cached copy in the background.
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
-    const net = fetch(req).then(r => {
-      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
-      return r;
-    }).catch(() => hit);
-    return (hit ? Promise.resolve(hit) : net).then(isolate);
-  }));
+  const req = e.request, u = new URL(req.url);
+  if (req.method !== 'GET' || u.origin !== location.origin) return;
+  e.respondWith((req.mode === 'navigate' ? page(req) : saved(req).then(hit => hit || fetch(req))).then(isolate));
 });

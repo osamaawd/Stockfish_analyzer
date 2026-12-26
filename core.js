@@ -168,10 +168,10 @@ export class Engine {
     }
   }
   // Search a position. Returns a promise of the finished job (job.cancelled when superseded).
-  analyze({ fen, turn, depth = 18, multipv = 1, movetime, onInfo }) {
+  analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, onInfo }) { // limit: stop at this many ms even if the depth is not reached
     if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); }
     let resolve; const p = new Promise(r => (resolve = r));
-    this.next = { fen, turn, maxDepth: depth, multipv, movetime, onInfo, resolve, lines: [], depth: 0 };
+    this.next = { fen, turn, maxDepth: depth, multipv, movetime, limit, onInfo, resolve, lines: [], depth: 0 };
     if (this.job) this._stopJob();
     else this._start();
     return p;
@@ -183,7 +183,9 @@ export class Engine {
   _stopJob() {
     if (this.stopping) return;
     const j = this.job;
-    this.stopping = true; j.wasStopped = true; this.send('stop');
+    this.stopping = true; j.wasStopped = true;
+    if (!j.sent) return; // _start() drops it
+    this.send('stop');
     // Watchdog: if no 'bestmove' arrives soon, the worker is busy and cannot read 'stop'. Restart it.
     setTimeout(() => {
       if (this.job !== j) return;
@@ -199,10 +201,15 @@ export class Engine {
     if (this.job || !this.next) return;
     const j = this.next; this.next = null; this.job = j;
     await this.ready;
+    if (this.job !== j) return;
+    if (j.wasStopped) { // cancelled before the search began: nothing to stop in the engine
+      this.job = null; this.stopping = false; j.cancelled = true; j.resolve(j); this._start(); return;
+    }
+    j.sent = true;
     for (const [k, v] of Object.entries(this.sticky)) this.setOption(k, v);
     this.setOption('MultiPV', j.multipv);
     this.send(`position fen ${j.fen}`);
-    this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}`);
+    this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}${j.limit ? ` movetime ${j.limit}` : ''}`);
   }
   newGame() { this.send('ucinewgame'); }
   terminate() { this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {} }

@@ -45,6 +45,11 @@ Opening the app
   review at once. Reviews of your last 12 games are kept on the device.
   Bulb button: shows the best move in the current position; tap it again to play it.
 
+Explain tab
+  Tap "Set up a position" to place pieces or paste a FEN, or open the tab during any game. Play a move
+  and the app explains it: the label, the reasons, what was better and why, how play continues, and
+  what matters in the new position. "Take back" lets you try another move. Works offline.
+
 Move labels
   Every reviewed move gets a chess.com-style label: Brilliant, Great, Best, Excellent, Good, Book,
   Inaccuracy, Mistake, Miss, Blunder. Book moves and opening names come from lichess's CC0 opening list.

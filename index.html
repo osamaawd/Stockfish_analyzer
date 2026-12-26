@@ -87,7 +87,7 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 <style>
 .quick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:8px}
 .quick .btn{min-height:48px}
-.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--chip);border-radius:10px;padding:4px;gap:4px;margin-bottom:12px}
+.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--chip);border-radius:10px;padding:4px;gap:4px;margin-bottom:12px}
 .tabs button{border:0;background:none;padding:10px 4px;border-radius:7px;font-weight:600;font-size:14px;cursor:pointer;min-height:44px}
 .tabs button[aria-selected=true]{background:var(--paper);box-shadow:0 1px 3px rgba(0,0,0,.15)}
 .panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px}
@@ -122,11 +122,14 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 .moves .x{font-size:12px;color:var(--mute)}.moves button.cur .x{color:#cfd8d2}
 .result{grid-column:1/-1;text-align:center;font-weight:700;padding:8px}
 .empty{color:var(--mute);font-size:14px;padding:12px 0}
+.judge>span:nth-child(2){flex:1}
+@media(max-width:420px){.tabs button{font-size:13px;padding:10px 1px}}
 </style>
     <div class="quick"><button class="btn" id="bCdc">Analyse my last chess.com game</button><button class="btn ghost" id="bCdcUser" aria-label="Change chess.com username">Change user</button></div>
     <p class="note" id="cdcNote" style="margin:-4px 0 10px"></p>
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected="true" data-tab="analysis">Analysis</button>
+      <button role="tab" aria-selected="false" data-tab="explain">Explain</button>
       <button role="tab" aria-selected="false" data-tab="review">Review</button>
       <button role="tab" aria-selected="false" data-tab="load">Load</button>
       <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
@@ -139,6 +142,31 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
       <div class="varbar" id="hint" hidden></div>
       <div class="varbar" id="varbar" hidden><span id="vartxt">Exploring a variation</span><button id="bBack">Back to game</button></div>
       <div class="moves" id="moves"></div>
+    </div>
+
+<style>
+#tab-explain{font-size:16px;line-height:1.55}
+#tab-explain p{margin:0 0 8px}
+#tab-explain h3{font:700 19px/1.15 'Barlow Condensed',sans-serif;margin:18px 0 6px}
+.xh{display:flex;align-items:center;font-size:28px;margin:16px 0 8px}
+.xw{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:14px;color:var(--mute)}.xw b{color:var(--ink)}
+.xw i{grid-column:1/-1;height:10px;border-radius:5px;background:var(--chip);overflow:hidden}.xw u{display:block;height:100%;background:var(--acc)}
+.xl{list-style:none;margin:4px 0 0;padding:0}.xl li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:center;border-top:1px solid var(--line);font-size:15px}
+.xl button,.xm{border:0;background:none;font-weight:700;color:var(--acc);min-height:44px;padding:0;text-align:left;cursor:pointer}
+.xm{min-width:44px}
+.xr{background:var(--chip);border-radius:8px;padding:12px;margin-top:16px!important}
+#xPos{border-top:1px solid var(--line);margin-top:20px;padding-top:18px}#xPos:empty{display:none}
+.xp{margin:0 0 10px;padding-left:20px}.xp li{margin-bottom:6px}.xp .warn::marker{color:var(--blun)}.xp .good::marker{color:var(--best)}
+#xPos summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--acc)}
+#xDepth{min-height:44px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--paper)}
+#tab-explain .btn:disabled{opacity:.45}
+</style>
+    <div class="panel" id="tab-explain" role="tabpanel" hidden>
+      <div class="row"><button class="btn" id="xEdit">Set up a position</button><button class="btn ghost" id="xBack">Take back</button><button class="btn ghost" id="xReply">Play the best reply</button>
+        <select id="xDepth" aria-label="Analysis depth"><option value="12">Quick</option><option value="16">Normal</option><option value="20">Deep</option></select></div>
+      <div id="xNow" aria-live="polite"></div>
+      <div id="xPos"></div>
+      <p class="note">The explanations are written on this device from Stockfish's lines and from checks of attacks, exchanges and pins on the board. They cover concrete reasons best; the finer points of quiet moves can be missed.</p>
     </div>
 
 <style>
@@ -246,6 +274,28 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   <p class="note" style="margin:0">Your games are read from chess.com's public data, so no password is needed.</p>
   <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="userCancel">Cancel</button><button class="btn" type="submit">Analyse</button></div>
 </form></div>
+<style>
+.edbox,.edbox *{box-sizing:border-box}
+.edbox{height:auto;background:var(--paper);border-radius:14px;padding:14px;width:min(96vw,440px);max-height:96vh;overflow:auto;display:grid;gap:10px}
+.edbox h2{margin:0}#edBoard{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:4px;overflow:hidden;width:min(100%,56vh);margin:auto}
+#edBoard button{aspect-ratio:1;border:0;padding:0;cursor:pointer}#edBoard .lt{background:#f0d9b5}#edBoard .dk{background:#b58863}
+#edBoard button:nth-child(n){position:relative}#edBoard piece,#edTools piece{position:static!important;display:block;width:100%!important;height:100%!important;background-size:cover;pointer-events:none}
+#edTools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}#edTools button{aspect-ratio:1;border:1px solid var(--line);border-radius:8px;background:#d9c39c;color:#222;padding:0;font-size:12px;font-weight:600;cursor:pointer}
+#edTools [aria-pressed=true]{outline:3px solid var(--acc);outline-offset:-1px}
+.edbox label{display:inline-flex;gap:6px;align-items:center;min-height:36px;font-size:14px}.edbox input[type=checkbox]{width:20px;height:20px;accent-color:var(--felt)}
+.edbox select{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
+#edErr{color:var(--blun);font-size:14px;margin:0}#edErr:empty{display:none}.edbox .btn:disabled{opacity:.45}
+</style>
+<div class="dlg" id="edDlg" hidden role="dialog" aria-label="Set up a position"><div class="edbox cg-wrap">
+  <h2>Set up a position</h2>
+  <div id="edBoard"></div>
+  <div id="edTools"></div>
+  <div class="row"><select id="edTurn" aria-label="Side to move"><option value="w">White to move</option><option value="b">Black to move</option></select><button type="button" class="btn ghost" id="edClear">Clear</button><button type="button" class="btn ghost" id="edStart">Start position</button></div>
+  <div class="row"><span class="note" style="margin:0">May castle:</span><label><input type="checkbox" id="edK">White O-O</label><label><input type="checkbox" id="edQ">White O-O-O</label><label><input type="checkbox" id="edk">Black O-O</label><label><input type="checkbox" id="edq">Black O-O-O</label></div>
+  <input type="text" id="edFen" aria-label="FEN" spellcheck="false" autocapitalize="none">
+  <p id="edErr" role="alert"></p>
+  <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="edCancel">Cancel</button><button type="button" class="btn" id="edOk">Explain this position</button></div>
+</div></div>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
 </body>

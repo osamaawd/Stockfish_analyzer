@@ -1,5 +1,6 @@
 import { Chess } from './lib/chess.js';
 import { Chessground } from './lib/chessground.js';
+import { explainMove, overview, toThreat, passFen, ideas, phrase, walk, standing, materialText, evFor } from './explain.js';
 import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -103,6 +104,7 @@ let hint = null; // { fen, uci } shown by the Best move button
 function shapes() {
   const fen = curFen();
   if (hint && hint.fen === fen) return [{ orig: hint.uci.slice(0, 2), dest: hint.uci.slice(2, 4), brush: 'green' }];
+  if (X.on) return X.arrows;
   if (!S.set.arrow) return [];
   const l = S.live && S.live.fen === fen && S.live.lines[0];
   if (l && l.pv[0]) return [{ orig: l.pv[0].slice(0, 2), dest: l.pv[0].slice(2, 4), brush: 'paleBlue' }];
@@ -209,9 +211,14 @@ function renderJudge() {
   const bm = ERR.has(j) || j === 'good' || j === 'excellent' ? r.best[k] && sanLine(m.before, [r.best[k]], 1)[0] : null;
   const what = { brilliant: 'is brilliant', great: 'is a great move', best: 'is the best move', excellent: 'is excellent', good: 'is good',
     book: 'is a book move', inaccuracy: 'is an inaccuracy', mistake: 'is a mistake', miss: 'is a miss', blunder: 'is a blunder' }[j];
-  el.innerHTML = `${badge(j, true)}<span><b>${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)}</b> ${what}${bm ? `. Best was <b>${esc(bm.san)}</b>` : ''}.</span>`;
+  el.innerHTML = `${badge(j, true)}<span><b>${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)}</b> ${what}${bm ? `. Best was <b>${esc(bm.san)}</b>` : ''}.</span><button class="btn" id="bWhy">Explain</button>`;
+  $('bWhy').onclick = () => showTab('explain');
   el.hidden = false;
-  // badge in the top-right corner of the destination square
+  placeBadge(m, j);
+}
+// badge in the top-right corner of the destination square
+function placeBadge(m, j) {
+  const sb = $('sqbadge'); sb.hidden = false;
   const f = m.to.charCodeAt(0) - 97, rk = +m.to[1] - 1, white = S.orient === 'white';
   const col = white ? f : 7 - f, row = white ? 7 - rk : rk;
   sb.style.left = `calc(${(col + 1) * 12.5}% - 16px)`; sb.style.top = `calc(${row * 12.5}% - 6px)`;
@@ -277,6 +284,146 @@ function renderPlayers() {
   }
 }
 
+// ---------- explain: every move and position in words ----------
+var X = { on: false, tok: 0, arrows: [], info: new Map(), pass: new Map(), cls: new Map() }; // var: read by code that runs earlier
+const xDepth = () => +(S.set.xdepth || 16);
+const xLimit = () => ({ 12: 1200, 16: 3500, 20: 12000 }[xDepth()] || 3500); // milliseconds per search
+function terminalInfo(fen) {
+  const c = new Chess(fen), t = c.isCheckmate() ? { mateIn0: c.turn() === 'w' ? -1 : 1 } : c.isStalemate() || c.isInsufficientMaterial() ? { cp: 0, draw: true } : null;
+  return t && { fen, term: true, ev: t, lines: [] };
+}
+async function xInfo(fen, tok) {
+  const key = xDepth() + fen, t = X.info.get(key) || terminalInfo(fen);
+  if (t) return t;
+  const j = await engine.analyze({ fen, turn: fen.split(' ')[1], depth: xDepth(), multipv: 3, limit: xLimit() });
+  if (tok !== X.tok || j.cancelled || !j.lines[0]) return null;
+  const lines = j.lines.filter(Boolean), v = { fen, lines, ev: lines[0], depth: j.depth };
+  if (X.info.size > 400) X.info.clear();
+  X.info.set(key, v);
+  return v;
+}
+// What the side NOT to move would do if it were its turn: its threat.
+async function xThreat(info, tok) {
+  if (info.term || new Chess(info.fen).inCheck()) return null;
+  const key = xDepth() + info.fen;
+  if (!X.pass.has(key)) {
+    const fen = passFen(info.fen), term = terminalInfo(fen);
+    let v = null;
+    if (!term) {
+      const j = await engine.analyze({ fen, turn: fen.split(' ')[1], depth: Math.max(10, xDepth() - 4), multipv: 1, limit: xLimit() / 2 });
+      if (tok !== X.tok || j.cancelled) return undefined;
+      if (j.lines[0]) v = toThreat(info, { fen, lines: [j.lines[0]], ev: j.lines[0] });
+    }
+    if (X.pass.size > 400) X.pass.clear();
+    X.pass.set(key, v);
+  }
+  return X.pass.get(key);
+}
+async function explainNow() {
+  const tok = ++X.tok, fen = curFen(), m = curMove();
+  X.arrows = []; S.live = null; cg.setAutoShapes(shapes());
+  $('xNow').innerHTML = `<p class="empty">Stockfish is studying ${m ? esc(m.san) : 'the position'}…</p>`;
+  $('xPos').innerHTML = ''; $('xBack').disabled = !m; $('xReply').disabled = true;
+  const cur = await xInfo(fen, tok); if (!cur || tok !== X.tok) return;
+  if (!cur.term) { S.live = { fen, lines: cur.lines, depth: cur.depth, nps: 0 }; $('xReply').disabled = false; }
+  evNow = cur.ev; renderEvalBar();
+  let ex = null;
+  if (m) {
+    const b = await xInfo(m.before, tok); if (!b || tok !== X.tok) return;
+    const tb = await xThreat(b, tok); if (tb === undefined || tok !== X.tok) return;
+    const ta = await xThreat(cur, tok); if (ta === undefined || tok !== X.tok) return;
+    const list = S.var ? [...S.moves.slice(0, S.var.base), ...S.var.moves.slice(0, S.var.i)] : S.moves.slice(0, S.ply), prev = list[list.length - 2];
+    const B = await loadBook(); if (tok !== X.tok) return;
+    ex = explainMove(b, m.uci, cur, tb, ta, { prev, book: S.startFen === START && list.length <= 24 && list.every(x => B.p[epd(x.after)] !== undefined), prevBad: prev && ['mistake', 'blunder', 'miss'].includes(X.cls.get(prev.before + prev.uci)) });
+    X.cls.set(m.before + m.uci, ex.cls);
+    X.arrows = ex.arrows; placeBadge(m, ex.cls);
+  }
+  const th = await xThreat(cur, tok); if (th === undefined || tok !== X.tok) return;
+  cg.setAutoShapes(shapes());
+  renderExplain(ex, cur, th, m);
+}
+const xLine = (w, id) => `<ol class="xl">${w.map((x, k) => `<li><button data-x="${id}" data-k="${k}">${x.num}${x.color === 'w' ? '.' : '…'} ${esc(x.san)}</button>${x.t ? `<span>${esc(x.t)}</span>` : ''}</li>`).join('')}</ol>`;
+// Material, with "for now" when the side that is behind on the board is the one that is winning.
+function xMat(cur) {
+  const t = materialText(cur.fen), ev = cur.ev, w = ev.mate !== undefined ? ev.mate * 1000 : ev.cp || 0, d = material(new Chess(cur.fen).board(), 'w');
+  return Math.abs(w) >= 110 && d && Math.sign(d) !== Math.sign(w) ? 'For now, ' + t : t;
+}
+function renderExplain(e, cur, th, m) {
+  let h = '';
+  if (e) {
+    const side = e.color === 'w' ? 'White' : 'Black', a = Math.round(e.wb), z = Math.round(e.wa);
+    h += `<h2 class="xh">${badge(e.cls, true)}<span>${e.num}${e.color === 'w' ? '.' : '…'} ${esc(e.san)}: ${CI[e.cls].label.toLowerCase()}</span></h2>
+      <div class="xw"><span>${side}'s winning chance</span><b>${a <= z ? `${z}%` : `${a}% → ${z}%`}</b><i><u style="width:${z}%"></u></i></div>
+      <h3>Why</h3>${e.why.map(t => `<p>${t}</p>`).join('')}`;
+    if (e.better) h += `<h3>${e.bad ? 'What was better' : "Stockfish's first choice"}</h3><p><b>${esc(e.better.san)}</b> ${esc(e.better.t)}.${e.bad ? ` It keeps the winning chance at ${a}%.` : ''}</p>${xLine(e.better.line, 'b')}`;
+    if (e.next && e.next.length) h += `<h3>${e.bad ? 'How it gets punished' : 'How play may continue'}</h3>${xLine(e.next, 'n')}`;
+    h += `<p class="xr"><b>Remember:</b> ${esc(e.lesson)}</p>`;
+  } else h += '<p class="note" style="margin:0 0 4px">Play any move on the board. You will get a full explanation of it here.</p>';
+  $('xNow').innerHTML = h;
+  let p = `<h2>${e ? 'The position now' : 'What matters here'}</h2><p>${esc(standing(cur))} ${esc(xMat(cur))}${cur.term ? '' : ` It is ${cur.fen.split(' ')[1] === 'w' ? 'White' : 'Black'}'s move.`}</p>`;
+  const pts = cur.term ? [] : overview(cur, th);
+  if (pts.length) p += `<ul class="xp">${pts.map(x => `<li class="${x.k}">${x.t}</li>`).join('')}</ul>`;
+  if (!cur.term) {
+    const me = cur.fen.split(' ')[1];
+    p += `<details><summary>Show the best moves and their ideas</summary>${cur.lines.map((l, i) => { const w = walk(cur.fen, l.pv, 1)[0], t = phrase(ideas(cur.fen, l.pv[0], th).filter(x => x.w >= 30), 3); return `<p><button class="xm" data-x="c" data-k="${i}">${esc(w.san)}</button> (${Math.round(evFor({ ev: l }, me))}%) ${t ? esc(t) : 'improves the position quietly'}.</p>`; }).join('')}</details>`;
+  }
+  $('xPos').innerHTML = p;
+  X.play = { b: e && e.better && e.better.line.map(x => x.uci), n: e && e.next && e.next.map(x => x.uci), c: cur.lines.map(l => l.pv[0]), m };
+}
+$('tab-explain').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-x]'); if (!b) return;
+  const k = +b.dataset.k, x = b.dataset.x, L = X.play;
+  if (x === 'c') return playUcis([L.c[k]]);
+  if (x === 'b') { if (S.var) { S.var.i--; if (S.var.i <= 0) { S.ply = S.var.base; S.var = null; } } else S.ply--; }
+  playUcis(L[x].slice(0, k + 1));
+});
+$('xBack').onclick = () => go(-1);
+$('xReply').onclick = () => { const l = S.live && S.live.lines[0]; if (l) playUcis([l.pv[0]]); };
+$('xDepth').value = String(xDepth());
+$('xDepth').onchange = e => { S.set.xdepth = +e.target.value; store.set('set', S.set); update(); };
+
+// ---------- position editor ----------
+const ED = { map: {}, tool: 'wP', turn: 'w' };
+const PN = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const edPiece = t => t ? `<piece class="${PN[t[1].toLowerCase()]} ${t[0] === 'w' ? 'white' : 'black'}"></piece>` : '';
+function edFromFen(fen) {
+  const [b, t, c] = fen.split(' '); ED.map = {}; ED.turn = t;
+  b.split('/').forEach((row, i) => { let f = 0; for (const ch of row) { if (/\d/.test(ch)) f += +ch; else { ED.map[String.fromCharCode(97 + f) + (8 - i)] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(); f++; } } });
+  for (const x of 'KQkq') $('ed' + x).checked = (c || '').includes(x);
+}
+function edFen() {
+  let s = ''; const has = (q, t) => ED.map[q] === t;
+  for (let r = 8; r > 0; r--) { let e = 0; for (const f of 'abcdefgh') { const t = ED.map[f + r]; if (!t) e++; else { if (e) s += e; e = 0; s += t[0] === 'w' ? t[1] : t[1].toLowerCase(); } } if (e) s += e; if (r > 1) s += '/'; }
+  const ok = { K: has('e1', 'wK') && has('h1', 'wR'), Q: has('e1', 'wK') && has('a1', 'wR'), k: has('e8', 'bK') && has('h8', 'bR'), q: has('e8', 'bK') && has('a8', 'bR') };
+  const c = [...'KQkq'].filter(x => { $('ed' + x).disabled = !ok[x]; return ok[x] && $('ed' + x).checked; }).join('') || '-';
+  return `${s} ${ED.turn} ${c} - 0 1`;
+}
+function edCheck(fen) {
+  const v = Object.values(ED.map);
+  if (v.filter(x => x === 'wK').length !== 1 || v.filter(x => x === 'bK').length !== 1) return 'Each side needs exactly one king.';
+  if (Object.entries(ED.map).some(([q, t]) => t[1] === 'P' && /[18]/.test(q[1]))) return 'A pawn cannot stand on the first or last rank.';
+  try { new Chess(fen); if (new Chess(passFen(fen)).inCheck()) return `${ED.turn === 'w' ? 'Black' : 'White'} is in check, so it must be ${ED.turn === 'w' ? "Black's" : "White's"} move.`; if (new Chess(fen).isGameOver()) return 'The game is already over in this position.'; } catch (e) { return 'This position is not possible: ' + e.message; }
+  return '';
+}
+function edDraw() {
+  const files = S.orient === 'white' ? 'abcdefgh' : 'hgfedcba', ranks = S.orient === 'white' ? '87654321' : '12345678';
+  $('edBoard').innerHTML = [...ranks].map(r => [...files].map(f => `<button type="button" data-q="${f + r}" aria-label="${f + r}${ED.map[f + r] ? ' ' + (ED.map[f + r][0] === 'w' ? 'white ' : 'black ') + PN[ED.map[f + r][1].toLowerCase()] : ''}" class="${('abcdefgh'.indexOf(f) + +r) % 2 ? 'dk' : 'lt'}">${edPiece(ED.map[f + r])}</button>`).join('')).join('');
+  $('edTools').innerHTML = ['wP', 'wN', 'wB', 'wR', 'wQ', 'wK', '', 'bP', 'bN', 'bB', 'bR', 'bQ', 'bK'].map(t => `<button type="button" data-t="${t}" aria-pressed="${ED.tool === t}" aria-label="${t ? (t[0] === 'w' ? 'White ' : 'Black ') + PN[t[1].toLowerCase()] : 'Eraser'}">${t ? edPiece(t) : 'Erase'}</button>`).join('');
+  $('edTurn').value = ED.turn;
+  const fen = edFen(), err = edCheck(fen);
+  $('edFen').value = fen; $('edErr').textContent = err; $('edOk').disabled = !!err;
+}
+$('edBoard').onclick = e => { const b = e.target.closest('button'); if (!b) return; const q = b.dataset.q; if (!ED.tool || ED.map[q] === ED.tool) delete ED.map[q]; else ED.map[q] = ED.tool; edDraw(); };
+$('edTools').onclick = e => { const b = e.target.closest('button'); if (b) { ED.tool = b.dataset.t; edDraw(); } };
+$('edTurn').onchange = e => { ED.turn = e.target.value; edDraw(); };
+for (const x of 'KQkq') $('ed' + x).onchange = edDraw;
+$('edClear').onclick = () => { ED.map = {}; edDraw(); };
+$('edStart').onclick = () => { edFromFen(START); edDraw(); };
+$('edFen').onchange = e => { const t = e.target.value.trim(); if (isFen(t)) { edFromFen(t); edDraw(); } else $('edErr').textContent = 'This is not a valid FEN.'; };
+$('xEdit').onclick = () => { edFromFen(curFen()); edDraw(); $('edDlg').hidden = false; };
+$('edCancel').onclick = () => { $('edDlg').hidden = true; };
+$('edOk').onclick = () => { const f = edFen(); $('edDlg').hidden = true; if (loadFen(f)) { renderGames([]); showTab('explain'); } };
+
 let evNow = null;
 function renderEvalBar() {
   const bar = $('evalbar'), ev = evNow;
@@ -301,6 +448,7 @@ function analyzeCurrent() {
   const rv = S.review && !S.var ? S.review.evals[S.ply] : null;
   evNow = term || rv || null;
   renderEvalBar();
+  if (X.on && !S.reviewing && !engineFailed) { liveToken++; explainNow(); return; }
   if (term) {
     liveToken++; if (!S.reviewing) engine.stop(); S.live = null;
     $('ebig').textContent = fmtEval(term);
@@ -681,6 +829,8 @@ renderCdcButton();
 function showTab(name) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.tab === name);
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'tab-' + name;
+  const on = name === 'explain';
+  if (on !== X.on) { X.on = on; X.tok++; X.arrows = []; update(); }
 }
 document.querySelector('.tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); };
 let toastT;
@@ -726,4 +876,4 @@ try {
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}
-window.__app = { S, engine, loadText, gotoPly, runReview, pgnText };
+window.__app = { play: u => playUcis([u]), S, engine, loadText, gotoPly, runReview, pgnText };

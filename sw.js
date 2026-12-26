@@ -4,9 +4,10 @@
 //    SharedArrayBuffer, which the multi-threaded Stockfish build needs. Static hosts such as
 //    GitHub Pages cannot send these headers themselves, so the service worker adds them.
 //
-// Updates: the code lives in a folder per version (v8/...). A page therefore always gets the code it was made for,
-// whatever mix of old and new files is saved on the device. For a new release, make a new folder and change VERSION.
-const VERSION = 'v8', CACHE = 'sfa-' + VERSION;
+// Updates: the code lives in a folder per version (v9/...). A page therefore always gets the code it was made for,
+// whatever mix of old and new files is saved on the device. For a new release, make a new folder, change VERSION here and the
+// number in index.html, app.js and the register('sw.js?v=...') call.
+const VERSION = 'v9', CACHE = 'sfa-' + VERSION;
 const FILES = ['./index.html', ...['app', 'core', 'explain'].map(f => `./${VERSION}/${f}.js`), './manifest.webmanifest', './openings.json', './icon-192.png', './icon-512.png',
   './lib/chess.js', './lib/chessground.js', './lib/chessground.css', './fonts/fonts.css',
   './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-500-normal.woff2', './fonts/inter-latin-600-normal.woff2',
@@ -32,10 +33,11 @@ function isolate(r) {
 }
 const saved = async f => (await caches.open(CACHE)).match(f);
 
+// 'no-store': some servers answer "not changed" by file date alone, which is wrong when an upload has an older date.
 // The page itself: newest from the network, or the saved one when offline or slower than 3 seconds.
 async function page(req) {
   const copy = await saved(url('./index.html'));
-  const net = fetch(req.url, { cache: 'no-cache' }).then(r => r.ok ? r : copy || r);
+  const net = fetch(req.url, { cache: 'no-store' }).then(r => r.ok ? r : copy || r);
   if (!copy) return net;
   return Promise.race([net.catch(() => copy), new Promise(r => setTimeout(() => r(copy), 3000))]);
 }

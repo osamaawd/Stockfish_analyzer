@@ -66,7 +66,7 @@ const engine = new Engine(() => {
 });
 if (MT) engine.setSticky('Threads', S.set.threads);
 engine.setSticky('Hash', S.set.hash);
-engine.ready.then(() => {
+engine.started.then(() => {
   status(MT ? `Engine ready · ${S.set.threads} thread${S.set.threads > 1 ? 's' : ''}` : 'Engine ready · 1 thread', true);
   $('engname').textContent = engine.name.replace(/ WASM$/, '');
   analyzeCurrent();
@@ -872,7 +872,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=9').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

@@ -110,6 +110,7 @@ export class Engine {
     this.restarts = 0;
     this.next = null;      // queued search (latest wins)
     this.sticky = {};      // options re-applied after a restart (e.g. Hash)
+    this.started = new Promise(r => (this._started = r)); // resolves once any worker is ready, even after a restart
     this._boot();
   }
   _boot() {
@@ -122,6 +123,7 @@ export class Engine {
     this.name = 'Stockfish';
     this.w.onmessage = e => this._line(String(typeof e === 'string' ? e : e.data));
     this.ready = this._init();
+    this.ready.then(() => { if (this.w === worker) this._started(); });
   }
   send(c) { this.w.postMessage(c); }
   _wait(pred) { return new Promise(res => this.waiters.push({ pred, res })); }

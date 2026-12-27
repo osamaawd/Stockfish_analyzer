@@ -51,6 +51,11 @@ Screenshot
   opens the editor so you can check them. On Android, the installed app also appears in the Share menu.
   Works with 2D boards from websites and apps, not with photos of a real board. Nothing is uploaded.
 
+Review screen
+  Coach message on top (label, evaluation, reason), players with clock, accuracy and captured pieces, moves in one row.
+  Buttons: Explain (full explanation), Best (best move here), Retry (find a better move than the one played), Next.
+  Settings > App colours: Dark (default), Light, or same as the device.
+
 Board themes
   Settings > Board theme: nine colour themes (Green is the default). Used on every board, also in the trainer.
 

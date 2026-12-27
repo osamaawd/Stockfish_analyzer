@@ -174,7 +174,7 @@ export function ideas(fen, uci, threat, prev) {
     if (!chase && held) add(48, 'outpost', `puts the knight on ${m.to}, where no pawn can chase it away`);
   }
   if (m.piece === 'k' && eg && !c0.inCheck()) { const cd = s => Math.max(Math.abs(F(s) - 3.5), Math.abs(R(s) - 3.5)); if (cd(m.to) < cd(m.from)) add(42, 'king', 'brings the king towards the centre, where it is a strong piece in the endgame'); }
-  if (m.captured && V[m.captured] > 1 && V[m.captured] === V[m.piece] && material(c0.board(), me) >= 2) add(41, 'simplify', `makes the position simpler while ${SIDE[me]} is ahead`);
+  if (m.captured && V[m.captured] > 1 && V[m.captured] === V[m.piece] && material(c0.board(), me) >= 2) add(41, 'simplify', `makes the position simpler while ${SIDE[me]} is ahead in material`);
   return out.sort((a, b) => b.w - a.w);
 }
 export const phrase = (list, n = 3) => andList(list.slice(0, n).map(x => x.t));

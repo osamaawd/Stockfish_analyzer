@@ -1,11 +1,11 @@
 // Board themes: colours of the squares, of the coordinates on them, of the marks and of the hint arrows.
 // l, d: light and dark squares; last, sel: last move and chosen piece; dot: possible moves; hint: arrow of the best move; live: arrow of the running analysis (blue if not given).
 export const BOARDS = [
-  { id: 'green', name: 'Green', l: '#eeeed2', d: '#769656', last: 'rgba(255,235,30,.5)', sel: 'rgba(255,215,0,.65)', hint: '#d9660a' },
+  { id: 'green', name: 'Green', l: '#eeeed2', d: '#769656', last: 'rgba(255,235,30,.5)', sel: 'rgba(255,215,0,.65)', hint: '#1660b8' },
   { id: 'brown', name: 'Brown', l: '#f0d9b5', d: '#b58863', last: 'rgba(155,199,0,.41)', sel: 'rgba(20,85,30,.5)', hint: '#15781b' },
   { id: 'wood', name: 'Wood', l: '#e3c193', d: '#a06a3c', last: 'rgba(255,225,60,.42)', sel: 'rgba(40,120,50,.5)', hint: '#15781b', grain: true },
   { id: 'blue', name: 'Blue', l: '#dee3e6', d: '#8ca2ad', last: 'rgba(155,199,0,.41)', sel: 'rgba(20,85,30,.5)', hint: '#15781b' },
-  { id: 'ocean', name: 'Ocean', l: '#e4edf5', d: '#4d7ba3', last: 'rgba(255,225,40,.45)', sel: 'rgba(255,205,0,.6)', hint: '#d9660a', live: '#8a1f0a' },
+  { id: 'ocean', name: 'Ocean', l: '#e4edf5', d: '#4d7ba3', last: 'rgba(255,225,40,.45)', sel: 'rgba(255,205,0,.6)', hint: '#15781b', live: '#15781b' },
   { id: 'purple', name: 'Purple', l: '#ece6f5', d: '#8d74b8', last: 'rgba(255,225,40,.45)', sel: 'rgba(255,205,0,.6)', hint: '#15781b' },
   { id: 'rose', name: 'Rose', l: '#fbeae4', d: '#cf7f74', last: 'rgba(255,220,40,.5)', sel: 'rgba(40,120,50,.5)', hint: '#15781b' },
   { id: 'grey', name: 'Grey', l: '#e2e2e2', d: '#8f8f8f', last: 'rgba(155,199,0,.41)', sel: 'rgba(20,85,30,.5)', hint: '#15781b' },
@@ -33,3 +33,7 @@ export function applyBoard(id) {
 // Remembered under one key that both pages (analyzer and trainer) read.
 export const savedBoard = () => { try { return localStorage.getItem('sfa-board') || BOARDS[0].id; } catch (e) { return BOARDS[0].id; } };
 export const saveBoard = id => { try { localStorage.setItem('sfa-board', id); } catch (e) {} };
+// Look of the app around the board: dark (default), light, or whatever the device uses.
+export const savedLook = () => { try { return localStorage.getItem('sfa-look') || 'dark'; } catch (e) { return 'dark'; } };
+export const saveLook = v => { try { localStorage.setItem('sfa-look', v); } catch (e) {} };
+export const applyLook = v => { document.documentElement.style.colorScheme = v === 'light' ? 'light' : v === 'auto' ? 'light dark' : 'dark'; };

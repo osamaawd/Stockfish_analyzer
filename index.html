@@ -17,11 +17,10 @@
    COLOUR baize green field, ivory paper, coral only for blunders
    TYPE   Barlow Condensed for figures and headings, Inter for text
    LAYOUT phone: board, controls, tabs stacked; wide: board left, sheet right */
-:root{color-scheme:light dark;
---bg:light-dark(#efeadc,#0d1813);--felt:light-dark(#1d3a2c,#14281f);--paper:light-dark(#fbf8f0,#17241e);--ink:light-dark(#16261e,#e9e4d6);
---mute:light-dark(#5d6b63,#9aa79f);--line:light-dark(#d8d1bf,#2a3a32);--chip:light-dark(#e6dfcc,#22332a);
+:root{color-scheme:dark;
+--bg:light-dark(#efeadc,#1f2422);--felt:light-dark(#1d3a2c,#171b19);--paper:light-dark(#fbf8f0,#2a302d);--ink:light-dark(#16261e,#eeeae0);
+--mute:light-dark(#5d6b63,#a5afa9);--line:light-dark(#d8d1bf,#3d4541);--chip:light-dark(#e6dfcc,#363d39);--go:#2f8a5b;
 --best:#3f9e5d;--inacc:#c9a227;--mist:#e0822f;--blun:#e0473a;--acc:light-dark(#1d6b48,#6fd39a)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,select,input,textarea{font:inherit;color:inherit}
@@ -78,19 +77,73 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0
 .ctrl{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:10px}
 .ib{height:46px;border:0;border-radius:8px;background:var(--chip);display:grid;place-items:center;cursor:pointer}
 .ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.ib:active{transform:scale(.96)}.ib.on{background:var(--felt);color:#f1ecdf}
+.ib:active{transform:scale(.96)}.ib.on{background:var(--go);color:#fff}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+.player{gap:7px;padding:4px 2px}
+.player .pname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.player .cap{display:flex;align-items:center;flex:none;font-size:12px;color:var(--mute);height:16px}.player .cap .cg-wrap{width:15px;height:15px;margin-right:-7px}
+.player .cap piece{position:static;display:block;width:100%;height:100%}.player .cap b{margin-left:10px;font-weight:600}
+.player .acc{font-size:16px;white-space:nowrap}
+.player .clk{font:600 15px/1 Inter,sans-serif;font-variant-numeric:tabular-nums;padding:5px 9px;border-radius:6px;background:var(--chip);color:var(--mute)}
+.player .clk.on{background:#f4f1ea;color:#1a1f1c}.player .clk:empty{display:none}
+#coach{background:#fbf8f0;color:#16261e;border-radius:12px;padding:11px 14px;margin-bottom:8px;min-height:88px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-content:center;align-items:center}
+#coach .cls{min-width:28px;height:28px;border-radius:14px;font-size:14px;margin:0}
+#coach h2{font:700 21px/1.15 'Barlow Condensed',sans-serif;margin:0}
+#coach h2:first-child{grid-column:1/3}
+#coach .cev{font:700 17px/1 'Barlow Condensed',sans-serif;padding:6px 9px;border-radius:6px;background:#e6dfcc}
+#coach .cev.b{background:#2b2b2b;color:#f4f1ea}
+#coach p{grid-column:1/-1;margin:0;font-size:15px;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#coach button{border:0;background:none;color:#1d6b48;font-weight:700;padding:0;min-height:28px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.dock{margin-top:10px}
+.strip{display:none}
+.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,2.3fr);gap:6px}
+.acts button{border:0;background:none;color:var(--mute);border-radius:10px;min-height:54px;font-weight:600;font-size:13px;display:grid;justify-items:center;align-content:center;gap:3px;cursor:pointer}
+.acts button svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.acts button:disabled{opacity:.35;cursor:default}.acts button[aria-pressed=true]{color:var(--acc)}
+.acts #aNext{background:var(--go);color:#fff;font:700 23px/1 'Barlow Condensed',sans-serif;letter-spacing:.3px}
+.acts button:not(:disabled):active{transform:scale(.97)}
+.gear{border:0;background:none;color:inherit;width:44px;height:44px;display:grid;place-items:center;cursor:pointer;border-radius:8px}.gear svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+body.retry #lines,body.retry #ebig{visibility:hidden}
+@media(min-width:700px){#coach{height:114px}.ib{height:40px}.dock{margin-top:6px}.acts button{min-height:46px;grid-auto-flow:column;align-items:center;gap:5px;font-size:13px}.acts button svg{width:19px;height:19px}}
+@media(min-width:900px){.boardcol{max-width:calc(100vh - 352px)!important;min-width:min(100%,400px)}}
+@media(max-width:699px){
+body{padding-bottom:calc(118px + env(safe-area-inset-bottom))}
+.top{flex-wrap:nowrap!important;gap:4px;padding:4px 4px 4px 14px;min-height:48px}.top h1{flex:1!important;font-size:21px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top h1 i,.top h1 small{display:none}
+.top .swap{border-color:transparent;padding:0 8px;order:1}.top .gear{order:2}
+.top .status{font-size:12px;overflow:hidden;text-overflow:ellipsis;max-width:120px}.top .status.on{font-size:0;padding:4px;background:none}.top .status.on::before{margin:0;width:9px;height:9px}
+.layout{padding:0;gap:12px;display:block}
+.side{padding:12px 10px 0}
+#coach{margin:8px 10px 4px;height:118px}
+.player{padding:3px 10px;min-height:32px;font-size:14px}
+.boardwrap{grid-template-columns:12px minmax(0,1fr);gap:0}#evalbar{border-radius:0}#evaltxt{display:none}
+#board{border-radius:0;box-shadow:none}
+.ctrl{padding:0 10px;margin-top:12px}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:30;margin:0;background:light-dark(#fbf8f0,#171b19);padding:4px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.strip{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;align-items:center}
+.strip>button{border:0;background:none;height:44px;display:grid;place-items:center;cursor:pointer;color:var(--ink)}.strip>button:disabled{opacity:.3}
+.strip>button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+#strip{display:flex;align-items:center;overflow-x:auto;scrollbar-width:none;height:44px;position:relative;mask-image:linear-gradient(90deg,transparent,#000 18px calc(100% - 18px),transparent)}#strip::-webkit-scrollbar{display:none}
+#strip>span{color:var(--mute);font-size:15px;padding-left:10px;flex:none}
+#strip button{border:0;background:none;color:var(--ink);font-weight:600;font-size:16px;height:36px;padding:0 8px;border-radius:7px;flex:none;white-space:nowrap;cursor:pointer}
+#strip button.cur{background:var(--chip);box-shadow:inset 0 -3px 0 var(--acc)}
+#strip .cls{min-width:16px;height:16px;font-size:9.5px;border-radius:8px;vertical-align:-2px;margin-left:3px}
+#toast{bottom:118px!important;padding:7px 14px!important;font-size:13px!important}
+}
+@media(max-width:699px) and (max-height:750px){#coach{min-height:0;height:90px;padding:6px 12px;margin:4px 8px 2px}#coach p{-webkit-line-clamp:2}.player{min-height:28px;padding-block:1px}.player .clk{padding:4px 7px}}
 </style>
 <header class="top">
-  <h1>Stockfish Game Analyzer <small id="engname">Stockfish 19</small></h1>
+  <h1><i style="font-style:normal">Stockfish </i>Game Analyzer <small id="engname">Stockfish 19</small></h1>
   <button class="swap" id="bTrainer" aria-expanded="false">Opening trainer</button>
   <span class="status" id="status">Loading engine…</span>
+  <button class="gear" id="bGear" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
 </header>
 <main class="layout">
   <section class="boardcol">
-    <div class="player" id="ptop"><span class="dot"></span><span class="pname">Black</span><span class="acc"></span></div>
+    <div id="coach" aria-live="polite"></div>
+    <div class="player" id="ptop"><span class="dot"></span><span class="pname">Black</span><span class="cap"></span><span class="acc"></span><span class="clk"></span></div>
     <div class="boardwrap"><div id="evalbar"><div id="evalfill"></div><span id="evaltxt"></span></div><div class="bpos"><div id="board"></div><span id="sqbadge" hidden></span></div></div>
-    <div class="player" id="pbot"><span class="dot"></span><span class="pname">White</span><span class="acc"></span></div>
+    <div class="player" id="pbot"><span class="dot"></span><span class="pname">White</span><span class="cap"></span><span class="acc"></span><span class="clk"></span></div>
     <nav class="ctrl" aria-label="Move navigation">
       <button class="ib" id="bFirst" aria-label="Start"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 6l-7 6 7 6"/></svg></button>
       <button class="ib" id="bPrev" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -100,6 +153,15 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0
       <button class="ib" id="bBest" aria-label="Show best move, tap again to play it" title="Best move"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg></button>
       <button class="ib on" id="bEngine" aria-label="Engine on or off" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M5 20h14M8 20l1-5-3-3 4-6h5l-1 3 3 2-2 4 1 5"/></svg></button>
     </nav>
+    <div class="dock">
+      <div class="strip"><button id="stPrev" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div id="strip" aria-label="Moves"></div><button id="stNext" aria-label="Next move"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+      <div class="acts">
+        <button id="aExplain" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-4 4v-4H4z"/><path d="M8 9h8M8 12h5"/></svg>Explain</button>
+        <button id="aBest"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Best</button>
+        <button id="aRetry"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3v5h-5"/></svg>Retry</button>
+        <button id="aNext">Next</button>
+      </div>
+    </div>
   </section>
 
   <section class="side">
@@ -124,24 +186,21 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0
 .pv .num{color:var(--mute)}
 .varbar{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--chip);border-radius:8px;padding:6px 6px 6px 12px;margin:10px 0;font-size:13px}
 .varbar[hidden]{display:none}
-.varbar button,.btn{border:0;border-radius:8px;padding:10px 14px;min-height:44px;font-weight:600;cursor:pointer;background:var(--felt);color:#f1ecdf}
+.varbar button,.btn{border:0;border-radius:8px;padding:10px 14px;min-height:44px;font-weight:600;cursor:pointer;background:var(--go);color:#fff}
 .btn.ghost{background:var(--chip);color:var(--ink)}
 .cls{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 3px;border-radius:9px;color:#fff;font:700 10.5px/1 Inter,sans-serif;vertical-align:-3px;margin-left:4px}
 .cls.big{min-width:26px;height:26px;border-radius:13px;font-size:13px;margin:0 8px 0 0}
-.judge{display:flex;align-items:center;background:var(--chip);border-radius:8px;padding:8px 10px;margin:10px 0 4px;font-size:14px}
-.judge[hidden]{display:none}
 .opening{margin:4px 0 8px;font-size:14px}
 .moves{display:grid;grid-template-columns:3em minmax(0,1fr) minmax(0,1fr);margin-top:6px;max-height:42vh;overflow:auto;border-top:1px solid var(--line)}
 .moves .n{color:var(--mute);padding:6px 4px;font-size:13px;text-align:right;padding-right:8px;background:var(--chip)}
 .moves button{border:0;background:none;text-align:left;padding:6px 8px;cursor:pointer;border-bottom:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between;gap:4px}
-.moves button.cur{background:var(--felt);color:#f1ecdf}
+.moves button.cur{background:var(--go);color:#fff}
 .moves .g{font-weight:700}
 .g-inaccuracy{color:var(--inacc)}.g-mistake{color:var(--mist)}.g-blunder{color:var(--blun)}.g-best{color:var(--best)}
 .moves button.cur .g{color:#fff}
-.moves .x{font-size:12px;color:var(--mute)}.moves button.cur .x{color:#cfd8d2}
+.moves .x{font-size:12px;color:var(--mute)}.moves button.cur .x{color:#e2efe8}
 .result{grid-column:1/-1;text-align:center;font-weight:700;padding:8px}
 .empty{color:var(--mute);font-size:14px;padding:12px 0}
-.judge>span:nth-child(2){flex:1}
 @media(max-width:420px){.tabs button{font-size:13px;padding:10px 1px}}
 </style>
     <div class="quick"><button class="btn" id="bCdc">Analyse my last chess.com game</button><button class="btn ghost" id="bCdcUser" aria-label="Change chess.com username">Change user</button></div>
@@ -157,7 +216,6 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0
     <div class="panel" id="tab-analysis" role="tabpanel">
       <div class="ehead"><span class="big fig-num" id="ebig">…</span><span class="meta" id="emeta">Starting Stockfish</span></div>
       <div id="lines"></div>
-      <div class="judge" id="judge" hidden></div>
       <div class="varbar" id="hint" hidden></div>
       <div class="varbar" id="varbar" hidden><span id="vartxt">Exploring a variation</span><button id="bBack">Back to game</button></div>
       <div class="moves" id="moves"></div>
@@ -259,6 +317,9 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
     <div class="panel" id="tab-settings" role="tabpanel" hidden>
       <h2 id="thHead">Board theme</h2>
       <div class="themes" id="themes" role="radiogroup" aria-labelledby="thHead"></div>
+      <h2>App colours</h2>
+      <div class="set" style="margin-bottom:20px"><label for="sLook"><span>Look<small>Board colours stay as chosen above</small></span></label>
+        <select id="sLook"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Same as device</option></select></div>
       <h2>Engine settings</h2>
       <div class="set">
         <label for="sDepth"><span>Analysis depth<small>Higher is stronger but slower on a phone</small></span></label>
@@ -359,6 +420,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v13/app.js"></script>
+<script type="module" src="v14/app.js"></script>
 </body>
 </html>

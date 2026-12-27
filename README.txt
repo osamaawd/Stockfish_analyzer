@@ -67,6 +67,8 @@ Move labels
 Speed
   - Game review runs several Stockfish engines in parallel (one per processor core, up to 16;
     change it in Settings > Review engines), in every version.
+  - The first results appear after a few seconds; the key moments are then checked deeper and corrected.
+  - Review tab > Fast: spends 40% of the work on each key moment. The accuracy score is less exact.
   - Live analysis uses all cores (multi-threaded Stockfish) in the installed version
     (Option A or B). The first time you open it, the page reloads itself once to switch this on.
     Settings > Threads lets you choose how many cores to use.

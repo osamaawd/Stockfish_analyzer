@@ -200,6 +200,7 @@ table.cnt th:first-child,table.cnt td:first-child{text-align:left}
         <select id="rDepth" style="min-height:44px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--paper)">
           <option value="10">10 · quick</option><option value="12">12</option><option value="14" selected>14 · balanced</option><option value="16">16</option><option value="18">18 · deep</option><option value="20">20 · slow</option>
         </select>
+        <select id="rMode" aria-label="Checking of key moments" style="min-height:44px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--paper)"><option value="full" selected>Thorough</option><option value="fast">Fast</option></select>
         <button class="btn" id="bReview">Review game</button>
       </div>
       <div id="rprog" hidden><div class="prog"><i id="rbar"></i></div><div class="row" style="justify-content:space-between"><span class="note" id="rtxt" style="margin:0"></span><button class="btn ghost" id="bCancel">Cancel</button></div></div>
@@ -341,6 +342,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v11/app.js"></script>
+<script type="module" src="v12/app.js"></script>
 </body>
 </html>

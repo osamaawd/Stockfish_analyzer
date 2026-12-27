@@ -601,31 +601,45 @@ function isSacrifice(fenBefore, fenAfter, pv, color) {
 // Engines used for a review: one per processor core unless chosen in Settings.
 const MAX_REVIEW = Math.min(32, CORES * 2);
 const reviewEngines = () => Math.max(1, Math.min(S.set.rworkers || Math.min(CORES, 16), MAX_REVIEW));
+// Review engines are kept for a few minutes after a review, so the next one starts at once.
+let idlePool = [], idleTimer = 0;
+const dropIdle = () => { clearTimeout(idleTimer); idlePool.forEach(e => e.terminate()); idlePool = []; };
+const keepIdle = pool => { dropIdle(); idlePool = pool; idleTimer = setTimeout(dropIdle, 180000); };
+function takePool(count) {
+  clearTimeout(idleTimer);
+  const pool = idlePool.splice(0, count); dropIdle();
+  while (pool.length < count) {
+    const e = new Engine(() => new Worker('engine/stockfish-19-lite-single.js'));
+    e.setSticky('Hash', 16); pool.push(e);
+  }
+  return pool;
+}
+const warmUp = () => { if (!S.pool && !engineFailed && idlePool.length !== reviewEngines()) keepIdle(takePool(reviewEngines())); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) dropIdle(); });
+
 async function runReview() {
   if (!S.moves.length) { toast('Load a game first'); return; }
   if (engineFailed) { toast('The engine is not available'); return; }
-  const token = ++reviewToken, depth = +$('rDepth').value;
-  S.set.rdepth = depth; store.set('set', S.set);
+  if (S.reviewing) return;
+  const token = ++reviewToken, depth = +$('rDepth').value, fast = $('rMode').value === 'fast';
+  S.set.rdepth = depth; S.set.rfast = fast; store.set('set', S.set);
   S.reviewing = true; S.review = null; liveToken++; engine.stop();
-  $('rprog').hidden = false; $('bReview').disabled = true;
+  $('rprog').hidden = false; $('bReview').disabled = true; $('rbar').style.width = '0';
+  $('rtxt').textContent = 'Starting the engines';
   update(); renderReview();
   // Review in parallel: several single-threaded engines, each on a different position of the game.
   // This scales with the number of cores and needs no special browser mode.
-  const workers = reviewEngines();
-  const pool = Array.from({ length: workers }, () => {
-    const e = new Engine(() => new Worker('engine/stockfish-19-lite-single.js'));
-    e.setSticky('Hash', 16);
-    return e;
-  });
-  const endPool = () => { pool.forEach(e => e.terminate()); if (S.pool === pool) S.pool = null; };
+  const workers = reviewEngines(), pool = takePool(workers);
   S.pool = pool;
   const fens = [S.startFen, ...S.moves.map(m => m.after)], n = S.moves.length;
   const evals = [], best = [], pvs = [], alts = [], deep = Math.min(depth + 6, 26);
   const { isBook, opening } = bookInfo(await loadBook());
-  if (token !== reviewToken) { endPool(); return; }
+  if (token !== reviewToken) return;
   // Work limit per search, so that one very complicated position cannot hold up the whole review.
-  const cap = Math.round(1e6 * Math.max(0.3, 1.6 ** (depth - 14)));
+  const cap = Math.round(1e6 * Math.max(0.3, 1.6 ** (depth - 14))), deepCap = fast ? Math.round(cap * 0.4) : cap;
   const ev = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
+  const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
+  const uciOf = m => m.from + m.to + (m.promotion || '');
   // One search on engine eng; null if the review was cancelled.
   const search = async (eng, i, d, opt) => {
     for (;;) {
@@ -635,77 +649,106 @@ async function runReview() {
       if (!j.cancelled) return j;
     }
   };
-  const evalPos = async (eng, i, d, clear) => {
+  const evalPos = async (eng, i, d, opt) => {
     const term = terminalEval(new Chess(fens[i]));
     if (term) { evals[i] = term; best[i] = null; pvs[i] = []; return true; }
-    const j = await search(eng, i, d, { clear });
+    const j = await search(eng, i, d, opt);
     if (!j) return false;
     const l = j.lines[0];
     evals[i] = l ? ev(l) : { cp: 0 }; best[i] = j.bestmove; pvs[i] = l ? l.pv : [];
     return true;
   };
-  // Share the positions out in small groups: a free engine takes the next group, so none sits idle.
-  // Search memory is cleared before each group, so the result does not depend on the number of engines.
-  const runAll = async (list, size, f, report) => {
-    let next = 0, done = 0, ok = true;
-    await Promise.all(pool.map(async eng => {
-      while (ok && next < list.length) {
-        const part = list.slice(next, next += size);
-        for (let q = 0; q < part.length && ok; q++) {
-          if (!(await f(eng, part[q], q === 0))) { ok = false; return; }
-          report(++done);
-        }
-      }
-    }));
-    return ok && token === reviewToken;
+  // Three kinds of work, handed out one by one so that no engine waits for the others:
+  //   first:  every position at the chosen depth, in groups of 6 neighbours (known opening moves get a quick look);
+  //   deeper: every position around a swing of 10% or more again at a deeper depth, so horizon effects of the
+  //           first pass are not reported as mistakes;
+  //   second: where the best move was played, how good was the second best? Needed only to recognise Great moves.
+  // Search memory is cleared before each piece of work and every decision uses the same data in any order,
+  // so the result does not depend on the number of engines.
+  const first = [], deeper = [], second = [], quick = [], marked = new Set(), judged = new Set();
+  for (let i = 0; i <= n; i += 6) first.push(Array.from({ length: Math.min(6, n + 1 - i) }, (_, q) => i + q));
+  let nFirst = 0, nDeep = 0, nSecond = 0, allSecond = 0, running = 0, waiting = [];
+  const swing = k => k >= 0 && k < n && !isBook[k] && quick[k] && quick[k + 1] && Math.abs(winChances(quick[k]) - winChances(quick[k + 1])) >= 0.1;
+  const final = k => { // position k will not be searched again
+    const m = S.moves[k], prev = S.moves[k - 1];
+    if (m && !isBook[k] && best[k] === uciOf(m) && !(prev && prev.captured && prev.to === m.to) && EP(evals[k], m.color) >= 0.15) { second.push(k); allSecond++; }
   };
-  const prog = (from, share, k, of, txt) => {
-    const x = from + share * k / Math.max(1, of);
-    $('rbar').style.width = x * 100 + '%'; $('rtxt').textContent = txt;
+  const firstDone = i => {
+    quick[i] = evals[i]; nFirst++;
+    for (const k of [i - 1, i]) if (swing(k)) for (const x of [k, k + 1]) if (!marked.has(x)) { marked.add(x); deeper.push(x); }
+    for (const x of [i - 1, i, i + 1]) // both neighbours known and no swing: this position is settled
+      if (quick[x] && !judged.has(x) && (x === 0 || quick[x - 1]) && (x === n || quick[x + 1])) { judged.add(x); if (!marked.has(x)) final(x); }
   };
-  const eng = ` · ${workers} engine${workers > 1 ? 's' : ''}`;
-  const drop = k => winChances(evals[k]) - winChances(evals[k + 1]);
-  // Pass 1: every position at the chosen depth (known opening moves only need a quick look).
-  const all = Array.from({ length: n + 1 }, (_, i) => i);
-  if (!(await runAll(all, 6, (e, i, c) => evalPos(e, i, isBook[i] ? Math.min(depth, 10) : depth, c), k => prog(0, .3, k, n + 1, `Position ${k} of ${n + 1} · depth ${depth}${eng}`)))) { endPool(); return; }
-  // Pass 2: re-check every position around a swing of 10% or more at a deeper depth,
-  // so horizon effects of the shallow pass are not reported as mistakes.
-  const recheck = new Set();
-  for (let k = 0; k < n; k++) if (!isBook[k] && Math.abs(drop(k)) >= 0.1) { recheck.add(k); recheck.add(k + 1); }
-  const list = [...recheck].sort((a, b) => a - b);
-  if (!(await runAll(list, 1, (e, i, c) => evalPos(e, i, deep, c), k => prog(.3, .6, k, list.length, `Re-checking key position ${k} of ${list.length}${eng}`)))) { endPool(); return; }
-  // Pass 3: where the best move was played, how good was the second best? Needed only to recognise Great moves:
-  // a quick look first, and a full search only if the gap could be big enough.
-  const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
-  const uciOf = m => m.from + m.to + (m.promotion || ''), cand = [];
-  S.moves.forEach((m, k) => {
-    const prev = S.moves[k - 1];
-    if (!isBook[k] && best[k] === m.uci && !(prev && prev.captured && prev.to === m.to) && EP(evals[k], m.color) >= 0.15) cand.push(k);
-  });
-  const second = async (e, k, clear) => {
+  const secondBest = async (eng, k) => {
     const moves = new Chess(fens[k]).moves({ verbose: true }).map(uciOf).filter(u => u !== best[k]), c = S.moves[k].color;
     if (!moves.length) return true;
-    let j = await search(e, k, 8, { moves, clear });
-    if (j && j.lines[0] && EP(evals[k], c) - EP(ev(j.lines[0]), c) >= 0.08) j = await search(e, k, depth, { moves });
+    // A quick look first, and a full search only if the gap could be big enough.
+    let j = await search(eng, k, 8, { moves, clear: true });
+    if (j && j.lines[0] && EP(evals[k], c) - EP(ev(j.lines[0]), c) >= 0.08) j = await search(eng, k, depth, { moves });
     if (!j) return false;
     alts[k] = j.lines[0] ? ev(j.lines[0]) : null;
     return true;
   };
-  if (!(await runAll(cand, 6, second, k => prog(.9, .1, k, cand.length, `Looking for great moves${eng}`)))) { endPool(); return; }
-  endPool();
-  const judg = [];
-  S.moves.forEach((m, k) => {
-    const c = m.color, pos = new Chess(fens[k]), prev = S.moves[k - 1];
-    judg[k] = classifyMove({
-      before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : best[k] !== m.uci ? EP(evals[k + 1], c) : null,
-      isBest: best[k] === m.uci, book: !!isBook[k], forced: pos.moves().length === 1,
-      sacrifice: isSacrifice(fens[k], fens[k + 1], pvs[k + 1] || [], c),
-      recapture: !!(prev && prev.captured && prev.to === m.to),
-      prevBad: !!(prev && ['mistake', 'blunder', 'miss'].includes(judg[k - 1])),
+  const build = partial => {
+    const judg = [];
+    S.moves.forEach((m, k) => {
+      const c = m.color, pos = new Chess(fens[k]), prev = S.moves[k - 1];
+      judg[k] = classifyMove({
+        before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : best[k] !== m.uci ? EP(evals[k + 1], c) : null,
+        isBest: best[k] === m.uci, book: !!isBook[k], forced: pos.moves().length === 1,
+        sacrifice: isSacrifice(fens[k], fens[k + 1], pvs[k + 1] || [], c),
+        recapture: !!(prev && prev.captured && prev.to === m.to),
+        prevBad: !!(prev && ['mistake', 'blunder', 'miss'].includes(judg[k - 1])),
+      });
     });
-  });
-  const wins = evals.map(winPercent);
-  S.review = { evals, best, judg, wins, depth, deep, workers, opening, rechecked: list.length, acc: gameAccuracy(wins, S.moves[0].color) };
+    const wins = evals.map(winPercent);
+    const r = { evals: evals.slice(), best: best.slice(), judg, wins, depth, deep, fast, workers, opening, rechecked: marked.size, acc: gameAccuracy(wins, S.moves[0].color) };
+    if (partial) r.partial = true;
+    return r;
+  };
+  // As soon as every position has had its first look, show the review; then keep correcting it.
+  let shown = '', lastShow = 0;
+  const show = () => {
+    if (nFirst <= n || Date.now() - lastShow < 600) return;
+    lastShow = Date.now();
+    const r = build(true), key = r.judg.join() + r.acc.w + r.acc.b;
+    if (key === shown) return;
+    shown = key; S.review = r; update(); renderReview();
+  };
+  const progress = () => {
+    const f = nFirst <= n, x = f ? .3 * nFirst / (n + 1) : .3 + .7 * (nDeep + .12 * nSecond) / Math.max(1, marked.size + .12 * allSecond);
+    $('rbar').style.width = x * 100 + '%';
+    $('rtxt').textContent = (f ? `Position ${nFirst} of ${n + 1} · depth ${depth}` : nDeep < marked.size ? `Checking key positions deeper: ${nDeep} of ${marked.size}` : 'Looking for great moves')
+      + ` · ${workers} engine${workers > 1 ? 's' : ''}`;
+  };
+  const ended = () => !first.length && !deeper.length && !second.length && !running;
+  await Promise.all(pool.map(async eng => {
+    while (token === reviewToken) {
+      const part = first.shift(), i = part ? null : deeper.shift(), k = part || i !== undefined ? undefined : second.shift();
+      if (!part && i === undefined && k === undefined) {
+        if (ended()) break;
+        await new Promise(r => waiting.push(r)); continue;
+      }
+      running++;
+      if (part) for (let q = 0; q < part.length; q++) {
+        if (!(await evalPos(eng, part[q], isBook[part[q]] ? Math.min(depth, 10) : depth, { clear: q === 0 }))) return;
+        firstDone(part[q]); progress();
+        const w = waiting; waiting = []; w.forEach(r => r());
+      } else if (k === undefined) {
+        if (!(await evalPos(eng, i, deep, { clear: true, nodes: deepCap }))) return;
+        nDeep++; final(i);
+      } else {
+        if (!(await secondBest(eng, k))) return;
+        nSecond++;
+      }
+      running--;
+      const w = waiting; waiting = []; w.forEach(r => r());
+      progress(); show();
+    }
+  }));
+  if (token !== reviewToken) return; // cancelled, or another game was loaded: the engines were stopped there
+  S.pool = null; keepIdle(pool);
+  S.review = build(false);
   saveReviewCache();
   S.reviewing = false;
   $('rprog').hidden = true; $('bReview').disabled = false;
@@ -716,17 +759,18 @@ $('bReview').onclick = runReview;
 $('bCancel').onclick = () => {
   reviewToken++; engine.stop();
   if (S.pool) { S.pool.forEach(e => e.terminate()); S.pool = null; } S.reviewing = false;
+  if (S.review && S.review.partial) S.review = null; // unfinished
   $('rprog').hidden = true; $('bReview').disabled = false; update(); renderReview();
 };
 
 function renderReview() {
   const r = S.review, out = $('rout');
-  if (S.reviewing) { out.innerHTML = ''; return; }
+  if (S.reviewing && !r) { out.innerHTML = '<p class="empty">First results appear here in a moment.</p>'; return; }
   if (!r) { out.innerHTML = `<p class="empty">No review yet. Load a game, then tap Review game.</p>`; return; }
   const cnt = c => k => r.judg.filter((j, i) => j === k && S.moves[i].color === c).length;
   const W = cnt('w'), B = cnt('b');
   const moments = r.judg.map((j, i) => ({ j, i })).filter(x => KEY.has(x.j));
-  out.innerHTML = `
+  out.innerHTML = `${r.partial ? '<p class="note" style="margin:0 0 10px"><b>First results.</b> The key moments are being checked deeper now, so some labels and numbers can still change.</p>' : ''}
     <div class="sum">
       <div class="card"><b>${r.acc.w != null ? r.acc.w.toFixed(1) + '%' : '–'}</b><span>${esc(nameOf('w'))} accuracy</span></div>
       <div class="card"><b>${r.acc.b != null ? r.acc.b.toFixed(1) + '%' : '–'}</b><span>${esc(nameOf('b'))} accuracy</span></div>
@@ -742,7 +786,7 @@ function renderReview() {
       const m = S.moves[i], num = +m.before.split(' ')[5], bm = r.best[i] && sanLine(m.before, [r.best[i]], 1)[0];
       return `<button data-ply="${i + 1}">${badge(j)}<span><b style="color:${CI[j].color}">${CI[j].label}</b> ${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)} (${fmtEval(r.evals[i])} → ${fmtEval(r.evals[i + 1])})${bm && ERR.has(j) ? ` · best was <b>${esc(bm.san)}</b>` : ''}</span></button>`;
     }).join('') : '<p class="empty">No brilliant or great moves, and no inaccuracies, mistakes or blunders.</p>'}</div>
-    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at up to depth ${r.deep}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
+    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at up to depth ${r.deep}${r.fast ? ' (fast mode)' : ''}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
   out.querySelector('.km').onclick = e => { const b = e.target.closest('button[data-ply]'); if (b) { gotoPly(+b.dataset.ply); showTab('analysis'); } };
   const fig = $('graph'), svg = fig.querySelector('svg');
   const draw = () => {
@@ -851,7 +895,7 @@ async function copy(text, what) {
 }
 $('bCopyFen').onclick = () => copy(curFen(), 'FEN');
 $('bCopyPgn').onclick = () => copy(pgnText(false), 'PGN');
-$('bCopyAnn').onclick = () => { if (!S.review) { toast('Run a game review first'); return; } copy(pgnText(true), 'Annotated PGN'); };
+$('bCopyAnn').onclick = () => { if (S.reviewing) { toast('Wait until the review is finished'); return; } if (!S.review) { toast('Run a game review first'); return; } copy(pgnText(true), 'Annotated PGN'); };
 
 // ---------- chess.com: fetch the newest finished game and review it ----------
 // Uses chess.com's public Published-Data API (no sign-in): the list of monthly archives, then the newest month.
@@ -882,7 +926,7 @@ async function analyseLastCdc(auto) {
   if (cdcBusy) return;
   const user = S.set.cdcUser;
   if (!user) { if (!auto) askUser(); return; }
-  cdcBusy = true; $('bCdc').disabled = true;
+  cdcBusy = true; $('bCdc').disabled = true; warmUp();
   const btnText = $('bCdc').textContent; $('bCdc').textContent = 'Fetching from chess.com…';
   try {
     const g = await cdcLastGame(user);
@@ -895,7 +939,7 @@ async function analyseLastCdc(auto) {
     $('cdcNote').textContent = `Loaded ${g.white.username} – ${g.black.username}${when ? ', ' + when : ''}.`;
     $('pgnIn').value = g.pgn;
     showTab('review');
-    if (S.review) $('cdcNote').textContent += ' Showing the saved review.';
+    if (S.review) { dropIdle(); $('cdcNote').textContent += ' Showing the saved review.'; }
     else runReview();
   } catch (e) {
     if (e.code === 404) { toast(`chess.com has no player named "${user}"`); askUser(); }
@@ -942,7 +986,7 @@ $('sThreads').value = String(S.set.threads); $('sThreads').disabled = !MT;
 $('threadNote').textContent = MT ? `This device reports ${CORES} processor cores. More threads search faster but drain the battery faster.`
   : 'Multi-core is off here: it works in the installed version (GitHub Pages or Termux), not inside claude.ai or from a file.';
 $('sAuto').checked = S.set.autoOpen !== false;
-$('sArrow').checked = S.set.arrow; $('sCoords').checked = S.set.coords; $('rDepth').value = String(S.set.rdepth);
+$('sArrow').checked = S.set.arrow; $('sCoords').checked = S.set.coords; $('rDepth').value = String(S.set.rdepth); $('rMode').value = S.set.rfast ? 'fast' : 'full';
 const saveSet = () => store.set('set', S.set);
 $('sRev').innerHTML = `<option value="0">Automatic (${Math.min(CORES, 16)})</option>` + Array.from({ length: MAX_REVIEW }, (_, i) => `<option>${i + 1}</option>`).join('');
 $('sRev').value = String(Math.min(S.set.rworkers || 0, MAX_REVIEW));
@@ -996,7 +1040,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=11').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=12').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

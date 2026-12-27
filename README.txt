@@ -65,7 +65,8 @@ Move labels
   Inaccuracy, Mistake, Miss, Blunder. Book moves and opening names come from lichess's CC0 opening list.
 
 Speed
-  - Game review runs several Stockfish engines in parallel (one per spare core), in every version.
+  - Game review runs several Stockfish engines in parallel (one per processor core, up to 16;
+    change it in Settings > Review engines), in every version.
   - Live analysis uses all cores (multi-threaded Stockfish) in the installed version
     (Option A or B). The first time you open it, the page reloads itself once to switch this on.
     Settings > Threads lets you choose how many cores to use.

@@ -170,10 +170,10 @@ export class Engine {
     }
   }
   // Search a position. Returns a promise of the finished job (job.cancelled when superseded).
-  analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, onInfo }) { // limit: stop at this many ms even if the depth is not reached
+  analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, nodes, moves, clear, onInfo }) { // nodes: work limit; moves: search only these; clear: forget earlier searches first; // limit: stop at this many ms even if the depth is not reached
     if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); }
     let resolve; const p = new Promise(r => (resolve = r));
-    this.next = { fen, turn, maxDepth: depth, multipv, movetime, limit, onInfo, resolve, lines: [], depth: 0 };
+    this.next = { fen, turn, maxDepth: depth, multipv, movetime, limit, nodes, moves, clear, onInfo, resolve, lines: [], depth: 0 };
     if (this.job) this._stopJob();
     else this._start();
     return p;
@@ -210,8 +210,9 @@ export class Engine {
     j.sent = true;
     for (const [k, v] of Object.entries(this.sticky)) this.setOption(k, v);
     this.setOption('MultiPV', j.multipv);
+    if (j.clear) this.send('ucinewgame');
     this.send(`position fen ${j.fen}`);
-    this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}${j.limit ? ` movetime ${j.limit}` : ''}`);
+    this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}${j.limit ? ` movetime ${j.limit}` : ''}${j.nodes ? ` nodes ${j.nodes}` : ''}${j.moves ? ` searchmoves ${j.moves.join(' ')}` : ''}`);
   }
   newGame() { this.send('ucinewgame'); }
   terminate() { this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {} }

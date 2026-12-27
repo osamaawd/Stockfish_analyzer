@@ -598,6 +598,9 @@ function isSacrifice(fenBefore, fenAfter, pv, color) {
   for (const u of pv.slice(0, 2)) { try { c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch (e) { break; } }
   return material(c.board(), color) <= m0 - 2;
 }
+// Engines used for a review: one per processor core unless chosen in Settings.
+const MAX_REVIEW = Math.min(32, CORES * 2);
+const reviewEngines = () => Math.max(1, Math.min(S.set.rworkers || Math.min(CORES, 16), MAX_REVIEW));
 async function runReview() {
   if (!S.moves.length) { toast('Load a game first'); return; }
   if (engineFailed) { toast('The engine is not available'); return; }
@@ -608,7 +611,7 @@ async function runReview() {
   update(); renderReview();
   // Review in parallel: several single-threaded engines, each on a different position of the game.
   // This scales with the number of cores and needs no special browser mode.
-  const workers = Math.max(1, Math.min(S.set.rworkers || CORES - 1, 8));
+  const workers = reviewEngines();
   const pool = Array.from({ length: workers }, () => {
     const e = new Engine(() => new Worker('engine/stockfish-19-lite-single.js'));
     e.setSticky('Hash', 16);
@@ -618,66 +621,83 @@ async function runReview() {
   S.pool = pool;
   const fens = [S.startFen, ...S.moves.map(m => m.after)], n = S.moves.length;
   const evals = [], best = [], pvs = [], alts = [], deep = Math.min(depth + 6, 26);
-  let t0 = Date.now();
-  // Evaluate position i at depth d with engine eng. Returns false if the review was cancelled.
-  const evalPos = async (eng, i, d) => {
+  const { isBook, opening } = bookInfo(await loadBook());
+  if (token !== reviewToken) { endPool(); return; }
+  // Work limit per search, so that one very complicated position cannot hold up the whole review.
+  const cap = Math.round(1e6 * Math.max(0.3, 1.6 ** (depth - 14)));
+  const ev = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
+  // One search on engine eng; null if the review was cancelled.
+  const search = async (eng, i, d, opt) => {
     for (;;) {
-      if (token !== reviewToken) return false;
-      const c = new Chess(fens[i]), term = terminalEval(c);
-      if (term) { evals[i] = term; best[i] = null; pvs[i] = []; alts[i] = null; return true; }
-      // Two lines: the best move, and the second best (needed to recognise "only move" Great moves).
-      const j = await eng.analyze({ fen: fens[i], turn: c.turn(), depth: d, multipv: 2 });
-      if (token !== reviewToken) return false;
-      if (j.cancelled) continue;
-      const l = j.lines[0];
-      const ev = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
-      evals[i] = l ? ev(l) : { cp: 0 };
-      best[i] = j.bestmove;
-      pvs[i] = l ? l.pv : [];
-      alts[i] = j.lines[1] ? ev(j.lines[1]) : null;
-      return true;
+      if (token !== reviewToken) return null;
+      const j = await eng.analyze({ fen: fens[i], turn: fens[i].split(' ')[1], depth: d, nodes: cap, multipv: 1, ...opt });
+      if (token !== reviewToken) return null;
+      if (!j.cancelled) return j;
     }
   };
-  // Run the given positions across the pool; report(done) after each one. Each engine gets a fixed block of
-  // consecutive positions, so its search memory (hash) builds the same way every time: the same game and
-  // settings always give the same review, and neighbouring positions reuse each other's search.
-  const runAll = async (list, d, report) => {
-    let done = 0, ok = true;
-    const size = Math.ceil(list.length / pool.length);
-    await Promise.all(pool.map(async (eng, w) => {
-      for (const i of list.slice(w * size, (w + 1) * size)) {
-        if (!ok) return;
-        if (!(await evalPos(eng, i, d))) { ok = false; return; }
-        report(++done);
+  const evalPos = async (eng, i, d, clear) => {
+    const term = terminalEval(new Chess(fens[i]));
+    if (term) { evals[i] = term; best[i] = null; pvs[i] = []; return true; }
+    const j = await search(eng, i, d, { clear });
+    if (!j) return false;
+    const l = j.lines[0];
+    evals[i] = l ? ev(l) : { cp: 0 }; best[i] = j.bestmove; pvs[i] = l ? l.pv : [];
+    return true;
+  };
+  // Share the positions out in small groups: a free engine takes the next group, so none sits idle.
+  // Search memory is cleared before each group, so the result does not depend on the number of engines.
+  const runAll = async (list, size, f, report) => {
+    let next = 0, done = 0, ok = true;
+    await Promise.all(pool.map(async eng => {
+      while (ok && next < list.length) {
+        const part = list.slice(next, next += size);
+        for (let q = 0; q < part.length && ok; q++) {
+          if (!(await f(eng, part[q], q === 0))) { ok = false; return; }
+          report(++done);
+        }
       }
     }));
     return ok && token === reviewToken;
   };
-  const total = n + 1 + n / 4;
-  const prog = (k, txt) => {
-    $('rbar').style.width = Math.min(100, k / total * 100) + '%';
-    const left = k > 2 ? (Date.now() - t0) / k * (total - k) / 1000 : 0;
-    $('rtxt').textContent = txt + (left ? ` · about ${Math.ceil(left)} s left` : '');
+  const prog = (from, share, k, of, txt) => {
+    const x = from + share * k / Math.max(1, of);
+    $('rbar').style.width = x * 100 + '%'; $('rtxt').textContent = txt;
   };
-  const eng = ` · ${workers} engine${workers > 1 ? 's' : ''} in parallel`;
-  const drop = k => (winChances(evals[k]) - winChances(evals[k + 1])) * (S.moves[k].color === 'w' ? 1 : -1);
-  // Pass 1: every position at the chosen depth.
+  const eng = ` · ${workers} engine${workers > 1 ? 's' : ''}`;
+  const drop = k => winChances(evals[k]) - winChances(evals[k + 1]);
+  // Pass 1: every position at the chosen depth (known opening moves only need a quick look).
   const all = Array.from({ length: n + 1 }, (_, i) => i);
-  if (!(await runAll(all, depth, k => prog(k, `Position ${k} of ${n + 1} · depth ${depth}${eng}`)))) { endPool(); return; }
+  if (!(await runAll(all, 6, (e, i, c) => evalPos(e, i, isBook[i] ? Math.min(depth, 10) : depth, c), k => prog(0, .3, k, n + 1, `Position ${k} of ${n + 1} · depth ${depth}${eng}`)))) { endPool(); return; }
   // Pass 2: re-check every position around a swing of 10% or more at a deeper depth,
   // so horizon effects of the shallow pass are not reported as mistakes.
   const recheck = new Set();
-  for (let k = 0; k < n; k++) if (Math.abs(drop(k)) >= 0.1) { recheck.add(k); recheck.add(k + 1); }
+  for (let k = 0; k < n; k++) if (!isBook[k] && Math.abs(drop(k)) >= 0.1) { recheck.add(k); recheck.add(k + 1); }
   const list = [...recheck].sort((a, b) => a - b);
-  if (!(await runAll(list, deep, k => prog(n + 1 + k / list.length * n / 4, `Re-checking ${k} of ${list.length} key positions · depth ${deep}${eng}`)))) { endPool(); return; }
-  endPool();
-  const { isBook, opening } = bookInfo(await loadBook());
+  if (!(await runAll(list, 1, (e, i, c) => evalPos(e, i, deep, c), k => prog(.3, .6, k, list.length, `Re-checking key position ${k} of ${list.length}${eng}`)))) { endPool(); return; }
+  // Pass 3: where the best move was played, how good was the second best? Needed only to recognise Great moves:
+  // a quick look first, and a full search only if the gap could be big enough.
   const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
+  const uciOf = m => m.from + m.to + (m.promotion || ''), cand = [];
+  S.moves.forEach((m, k) => {
+    const prev = S.moves[k - 1];
+    if (!isBook[k] && best[k] === m.uci && !(prev && prev.captured && prev.to === m.to) && EP(evals[k], m.color) >= 0.15) cand.push(k);
+  });
+  const second = async (e, k, clear) => {
+    const moves = new Chess(fens[k]).moves({ verbose: true }).map(uciOf).filter(u => u !== best[k]), c = S.moves[k].color;
+    if (!moves.length) return true;
+    let j = await search(e, k, 8, { moves, clear });
+    if (j && j.lines[0] && EP(evals[k], c) - EP(ev(j.lines[0]), c) >= 0.08) j = await search(e, k, depth, { moves });
+    if (!j) return false;
+    alts[k] = j.lines[0] ? ev(j.lines[0]) : null;
+    return true;
+  };
+  if (!(await runAll(cand, 6, second, k => prog(.9, .1, k, cand.length, `Looking for great moves${eng}`)))) { endPool(); return; }
+  endPool();
   const judg = [];
   S.moves.forEach((m, k) => {
     const c = m.color, pos = new Chess(fens[k]), prev = S.moves[k - 1];
     judg[k] = classifyMove({
-      before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : null,
+      before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : best[k] !== m.uci ? EP(evals[k + 1], c) : null,
       isBest: best[k] === m.uci, book: !!isBook[k], forced: pos.moves().length === 1,
       sacrifice: isSacrifice(fens[k], fens[k + 1], pvs[k + 1] || [], c),
       recapture: !!(prev && prev.captured && prev.to === m.to),
@@ -722,7 +742,7 @@ function renderReview() {
       const m = S.moves[i], num = +m.before.split(' ')[5], bm = r.best[i] && sanLine(m.before, [r.best[i]], 1)[0];
       return `<button data-ply="${i + 1}">${badge(j)}<span><b style="color:${CI[j].color}">${CI[j].label}</b> ${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)} (${fmtEval(r.evals[i])} → ${fmtEval(r.evals[i + 1])})${bm && ERR.has(j) ? ` · best was <b>${esc(bm.san)}</b>` : ''}</span></button>`;
     }).join('') : '<p class="empty">No brilliant or great moves, and no inaccuracies, mistakes or blunders.</p>'}</div>
-    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at depth ${r.deep}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
+    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at up to depth ${r.deep}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
   out.querySelector('.km').onclick = e => { const b = e.target.closest('button[data-ply]'); if (b) { gotoPly(+b.dataset.ply); showTab('analysis'); } };
   const fig = $('graph'), svg = fig.querySelector('svg');
   const draw = () => {
@@ -924,6 +944,10 @@ $('threadNote').textContent = MT ? `This device reports ${CORES} processor cores
 $('sAuto').checked = S.set.autoOpen !== false;
 $('sArrow').checked = S.set.arrow; $('sCoords').checked = S.set.coords; $('rDepth').value = String(S.set.rdepth);
 const saveSet = () => store.set('set', S.set);
+$('sRev').innerHTML = `<option value="0">Automatic (${Math.min(CORES, 16)})</option>` + Array.from({ length: MAX_REVIEW }, (_, i) => `<option>${i + 1}</option>`).join('');
+$('sRev').value = String(Math.min(S.set.rworkers || 0, MAX_REVIEW));
+$('revNote').textContent = `Engines that work on a game review at the same time. This device reports ${CORES} processor cores; more engines than cores rarely help.`;
+$('sRev').onchange = e => { S.set.rworkers = +e.target.value; saveSet(); };
 $('sDepth').onchange = e => { S.set.depth = +e.target.value; saveSet(); analyzeCurrent(); };
 $('sLines').onchange = e => { S.set.lines = +e.target.value; saveSet(); analyzeCurrent(); };
 $('sHash').onchange = e => { S.set.hash = +e.target.value; engine.setSticky('Hash', S.set.hash); saveSet(); analyzeCurrent(); };
@@ -972,7 +996,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=10').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=11').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

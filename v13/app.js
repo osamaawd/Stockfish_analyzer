@@ -1,5 +1,6 @@
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
+import { BOARDS, boardImage, applyBoard, savedBoard, saveBoard } from './themes.js';
 import { toGrey, locate, readBoard, loadModel, interpret, flipMap } from './vision.js';
 import { explainMove, overview, toThreat, passFen, ideas, phrase, walk, standing, materialText, evFor } from './explain.js';
 import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material } from './core.js';
@@ -74,6 +75,7 @@ engine.started.then(() => {
 });
 
 // ---------- board ----------
+let theme = applyBoard(savedBoard());
 const cg = Chessground($('board'), {
   fen: START, orientation: S.orient, coordinates: S.set.coords,
   animation: { enabled: true, duration: 180 },
@@ -83,6 +85,14 @@ const cg = Chessground($('board'), {
   drawable: { enabled: true, visible: true },
 });
 new ResizeObserver(() => cg.redrawAll()).observe($('board'));
+// Arrows in a colour that stands out on the chosen board (a new key makes chessground draw new arrow heads).
+function themeArrows() {
+  const b = cg.state.drawable.brushes, live = theme.live || '#003088';
+  b.green = { key: 'g-' + theme.id, color: theme.hint, opacity: 1, lineWidth: 10 };
+  b.paleGreen = { key: 'pg-' + theme.id, color: theme.hint, opacity: .5, lineWidth: 15 };
+  b.paleBlue = { key: 'pb-' + theme.id, color: live, opacity: .45, lineWidth: 15 };
+}
+themeArrows();
 
 const pack = r => ({ captured: r.captured, san: r.san, uci: r.from + r.to + (r.promotion || ''), from: r.from, to: r.to, promotion: r.promotion, before: r.before, after: r.after, color: r.color });
 const inVar = () => S.var && S.var.i > 0;
@@ -986,6 +996,20 @@ $('sThreads').value = String(S.set.threads); $('sThreads').disabled = !MT;
 $('threadNote').textContent = MT ? `This device reports ${CORES} processor cores. More threads search faster but drain the battery faster.`
   : 'Multi-core is off here: it works in the installed version (GitHub Pages or Termux), not inside claude.ai or from a file.';
 $('sAuto').checked = S.set.autoOpen !== false;
+$('themes').innerHTML = BOARDS.map(b => `<button type="button" role="radio" data-b="${b.id}"><span class="sw cg-wrap"><piece class="white knight"></piece><piece class="black knight b"></piece></span><span>${b.name}</span></button>`).join('');
+const markTheme = () => { for (const b of $('themes').children) { const on = b.dataset.b === theme.id; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; } };
+const tellTrainer = () => { const w = $('trainer').contentWindow; if (w && $('trainer').src) w.postMessage({ board: theme.id }, '*'); };
+function setTheme(id) { theme = applyBoard(id); saveBoard(id); themeArrows(); cg.redrawAll(); cg.setAutoShapes(shapes()); markTheme(); tellTrainer(); }
+for (const b of $('themes').children) b.firstChild.style.backgroundImage = boardImage(BOARDS.find(x => x.id === b.dataset.b), 2);
+$('themes').onclick = e => { const b = e.target.closest('button'); if (b) setTheme(b.dataset.b); };
+$('themes').onkeydown = e => {
+  const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return;
+  e.preventDefault(); e.stopPropagation();
+  const k = (BOARDS.findIndex(b => b.id === theme.id) + d + BOARDS.length) % BOARDS.length;
+  setTheme(BOARDS[k].id); $('themes').children[k].focus();
+};
+$('trainer').addEventListener('load', tellTrainer);
+markTheme();
 $('sArrow').checked = S.set.arrow; $('sCoords').checked = S.set.coords; $('rDepth').value = String(S.set.rdepth); $('rMode').value = S.set.rfast ? 'fast' : 'full';
 const saveSet = () => store.set('set', S.set);
 $('sRev').innerHTML = `<option value="0">Automatic (${Math.min(CORES, 16)})</option>` + Array.from({ length: MAX_REVIEW }, (_, i) => `<option>${i + 1}</option>`).join('');
@@ -1040,7 +1064,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=12').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=13').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

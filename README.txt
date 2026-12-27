@@ -51,6 +51,9 @@ Screenshot
   opens the editor so you can check them. On Android, the installed app also appears in the Share menu.
   Works with 2D boards from websites and apps, not with photos of a real board. Nothing is uploaded.
 
+Board themes
+  Settings > Board theme: nine colour themes (Green is the default). Used on every board, also in the trainer.
+
 Opening trainer
   Button at the top: London System, Caro-Kann and Slav with a reason for every move, practice from memory,
   puzzles, and winning positions to play out against Stockfish.

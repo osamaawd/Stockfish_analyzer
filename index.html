@@ -59,7 +59,22 @@ h2{font:700 22px/1.1 'Barlow Condensed',sans-serif;margin:0 0 10px}
 .cg-wrap coords.ranks coord{transform:none;padding-top:2px}
 .cg-wrap coords.files{left:0;bottom:0;width:100%;height:auto}
 .cg-wrap coords.files coord{text-align:right;padding:0 3px 2px 0}
-.cg-wrap coords coord{color:rgba(40,25,10,.72);text-shadow:0 0 2px rgba(255,255,255,.35)}
+:root{--sq-l:#eeeed2;--sq-d:#769656;--sq-img:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20160%20160%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22%23eeeed2%22%2F%3E%3Cpath%20shape-rendering%3D%22crispEdges%22%20fill%3D%22%23769656%22%20d%3D%22M20%200h20v20h-20zM60%200h20v20h-20zM100%200h20v20h-20zM140%200h20v20h-20zM0%2020h20v20h-20zM40%2020h20v20h-20zM80%2020h20v20h-20zM120%2020h20v20h-20zM20%2040h20v20h-20zM60%2040h20v20h-20zM100%2040h20v20h-20zM140%2040h20v20h-20zM0%2060h20v20h-20zM40%2060h20v20h-20zM80%2060h20v20h-20zM120%2060h20v20h-20zM20%2080h20v20h-20zM60%2080h20v20h-20zM100%2080h20v20h-20zM140%2080h20v20h-20zM0%20100h20v20h-20zM40%20100h20v20h-20zM80%20100h20v20h-20zM120%20100h20v20h-20zM20%20120h20v20h-20zM60%20120h20v20h-20zM100%20120h20v20h-20zM140%20120h20v20h-20zM0%20140h20v20h-20zM40%20140h20v20h-20zM80%20140h20v20h-20zM120%20140h20v20h-20z%22%2F%3E%3C%2Fsvg%3E");--sq-last:rgba(255,235,30,.5);--sq-sel:rgba(255,215,0,.65);--co-l:#3b4b2b;--co-d:#f7f7e9}
+cg-board{background-color:var(--sq-l);background-image:var(--sq-img)}
+cg-board square.last-move{background-color:var(--sq-last)}cg-board square.selected{background-color:var(--sq-sel)}
+cg-board square.move-dest{background:radial-gradient(rgba(0,0,0,.28) 21%,transparent 22%)}
+cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0,0,0,.28) 79%)}
+@media(hover:hover){cg-board square.move-dest:hover{background:rgba(0,0,0,.22)}}
+.cg-wrap[class] coords.files coord:nth-child(odd),.cg-wrap[class] coords.ranks coord:nth-child(odd){color:var(--co-d)}
+.cg-wrap[class] coords.files coord:nth-child(even),.cg-wrap[class] coords.ranks coord:nth-child(even){color:var(--co-l)}
+.cg-wrap.orientation-black coords.files coord:nth-child(odd),.cg-wrap.orientation-black coords.ranks coord:nth-child(odd){color:var(--co-l)}
+.cg-wrap.orientation-black coords.files coord:nth-child(even),.cg-wrap.orientation-black coords.ranks coord:nth-child(even){color:var(--co-d)}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:10px;margin:8px 0 22px}
+.themes button{border:0;background:none;padding:0;color:inherit;font-weight:600;font-size:14px;cursor:pointer;text-align:center}
+.themes .sw{display:block;position:relative;aspect-ratio:1;border-radius:8px;background-size:cover;margin-bottom:5px;box-shadow:0 0 0 1px var(--line)}
+.themes piece{width:50%!important;height:50%!important}.themes piece.b{left:50%!important;top:50%!important}
+.themes [aria-checked=true] .sw{box-shadow:0 0 0 3px var(--paper),0 0 0 6px var(--acc)}
+.themes [aria-checked=true] span:last-child{color:var(--acc)}
 .ctrl{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:10px}
 .ib{height:46px;border:0;border-radius:8px;background:var(--chip);display:grid;place-items:center;cursor:pointer}
 .ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
@@ -242,6 +257,8 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
     </div>
 
     <div class="panel" id="tab-settings" role="tabpanel" hidden>
+      <h2 id="thHead">Board theme</h2>
+      <div class="themes" id="themes" role="radiogroup" aria-labelledby="thHead"></div>
       <h2>Engine settings</h2>
       <div class="set">
         <label for="sDepth"><span>Analysis depth<small>Higher is stronger but slower on a phone</small></span></label>
@@ -271,7 +288,7 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 .dlg[hidden]{display:none}
 .dlg .box{background:var(--paper);border-radius:14px;padding:16px;display:grid;grid-template-columns:repeat(4,64px);gap:8px}
 .dlg .box p{grid-column:1/-1;margin:0 0 4px;font-weight:600}
-.dlg .box button{height:64px;border:1px solid var(--line);border-radius:10px;background:#f0d9b5 center/80% no-repeat;cursor:pointer}
+.dlg .box button{height:64px;border:1px solid var(--line);border-radius:10px;background:var(--sq-l) center/80% no-repeat;cursor:pointer}
 .ubox{background:var(--paper);border-radius:14px;padding:16px;display:grid;gap:10px;width:min(92vw,380px)}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--felt);color:#f1ecdf;padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 #toast.show{opacity:1}
@@ -287,7 +304,7 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 <style>
 .edbox{background:var(--paper);border-radius:14px;padding:14px;width:min(96vw,440px);max-height:96vh;max-height:96dvh;overflow:auto;display:flex;flex-direction:column;gap:10px}.edbox>*{flex:none}
 .edbox h2{margin:0}#edBoard{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:4px;overflow:hidden;width:min(100%,50vh);margin:0 auto}
-#edBoard button{aspect-ratio:1;border:0;padding:0;cursor:pointer}#edBoard .lt{background:#f0d9b5}#edBoard .dk{background:#b58863}
+#edBoard button{aspect-ratio:1;border:0;padding:0;cursor:pointer}#edBoard .lt{background:var(--sq-l)}#edBoard .dk{background:var(--sq-d)}
 #edBoard button:nth-child(n){position:relative}#edBoard piece,#edTools piece{position:static!important;display:block;width:100%!important;height:100%!important;background-size:cover;pointer-events:none}
 #edTools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}#edTools button{aspect-ratio:1;border:1px solid var(--line);border-radius:8px;background:#d9c39c;color:#222;padding:0;font-size:12px;font-weight:600;cursor:pointer}
 #edTools [aria-pressed=true]{outline:3px solid var(--acc);outline-offset:-1px}
@@ -342,6 +359,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v12/app.js"></script>
+<script type="module" src="v13/app.js"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
 import { Engine, winPercent } from './core.js';
+import { applyBoard, savedBoard } from './themes.js';
 import { OPENINGS, PUZZLES, THEMES, WINS } from './trainer-data.js';
 const $ = i => document.getElementById(i);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,6 +36,7 @@ const wpc = cp => winPercent({ cp: Math.max(-1000, Math.min(1000, cp)) });
 
 // ---- board ----
 let G = new Chess(), onMove = null, last = null;
+applyBoard(savedBoard());
 const cg = Chessground($('board'), { coordinates: true, animation: { duration: 220 }, premovable: { enabled: false }, movable: { free: false, events: { after: (from, to) => onMove && onMove(from, to) } } });
 new ResizeObserver(() => cg.redrawAll()).observe($('board'));
 function show(side, free, arrows = []) {
@@ -51,6 +53,7 @@ const num = (i, c) => `${Math.floor(i / 2) + 1}${c === 'w' ? '.' : '...'}`;
 // Sends the position to the analyzer around this page.
 const send = id => parent === window ? '' : btn(id, 'Explain in the analyzer');
 function sendTo(id, fen) { const b = $(id); if (b) b.onclick = () => parent.postMessage({ trainerFen: fen() }, location.origin === 'null' ? '*' : location.origin); }
+addEventListener('message', e => { if (e.source === parent && e.data && typeof e.data.board === 'string') applyBoard(e.data.board); });
 // The analyzer hides this page when it is not in use: stop thinking then.
 addEventListener('message', e => { if (e.source === parent && e.data === 'trainer-pause' && eng) eng.stop(); });
 

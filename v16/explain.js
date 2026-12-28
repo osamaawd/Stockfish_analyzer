@@ -307,7 +307,7 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
   const prev = ctx.prev, reply = a.lines[0] && a.lines[0].pv[0];
   const settled = settle(a.fen, a.lines[0] ? a.lines[0].pv : []), m0 = material(new Chess(b.fen).board(), me), mEnd = material(new Chess(settled).board(), me);
   const sac = (() => { const x = new Chess(a.fen); for (const u of (a.lines[0] ? a.lines[0].pv : []).slice(0, 2)) { try { x.move(uciMove(u)); } catch (e) { break; } } return material(x.board(), me) <= m0 - 2; })();
-  const cls = m.san.endsWith('#') ? 'best' : classifyMove({
+  const cls = m.san.endsWith('#') ? 'best' : ctx.cls || classifyMove({
     before: wb / 100, after: wa / 100, alt: altW == null ? null : altW / 100, isBest, book: !!ctx.book, forced: legal === 1,
     sacrifice: sac, recapture: !!(prev && prev.captured && prev.to === m.to), prevBad: !!ctx.prevBad });
   const bad = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls);

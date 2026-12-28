@@ -51,6 +51,12 @@ Screenshot
   opens the editor so you can check them. On Android, the installed app also appears in the Share menu.
   Works with 2D boards from websites and apps, not with photos of a real board. Nothing is uploaded.
 
+Game review
+  When a review is ready, a summary opens: message, graph, players, accuracy and the number of moves of every kind.
+  Tap a number or the graph to jump there. "Continue review" opens the board, one move at a time.
+  Next goes to the next key move (Settings > Next button in the review: Every move); the small arrows go move by move.
+  Best plays the best move INSTEAD of the move on the board; Explain gives the reasons step by step; "Got it" closes them.
+
 Review screen
   Coach message on top (label, evaluation, reason), players with clock, accuracy and captured pieces, moves in one row.
   Buttons: Explain (full explanation), Best (best move here), Retry (find a better move than the one played), Next.

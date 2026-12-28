@@ -54,16 +54,13 @@ Screenshot
 Game review
   When a review is ready, a summary opens: message, graph, players, accuracy and the number of moves of every kind.
   Tap a number or the graph to jump there. "Continue review" opens the board, one move at a time.
-  Next goes to the next key move (Settings > Next button in the review: Every move); the small arrows go move by move.
+  Next goes to the next key move (Settings > Next button in the review: Every move); the arrows go move by move.
   Best plays the best move INSTEAD of the move on the board; Explain gives the reasons step by step; "Got it" closes them.
 
 Review screen
-  Coach message on top (label, evaluation, reason), players with clock, accuracy and captured pieces, moves in one row.
+  Message on top (label, evaluation, reason), players with clock, accuracy and captured pieces, moves in one row.
   Buttons: Explain (full explanation), Best (best move here), Retry (find a better move than the one played), Next.
   Settings > App colours: Dark (default), Light, or same as the device.
-
-Board themes
-  Settings > Board theme: nine colour themes (Green is the default). Used on every board, also in the trainer.
 
 Positions Stockfish refuses
   More than 8 pawns, or more extra pieces than promotions allow. The app says why and looks for a mate in 1 or 2 itself.

@@ -1,7 +1,7 @@
 import { Chess } from '../lib/chess.js';
 import { Chessground } from '../lib/chessground.js';
 import { Engine, winPercent } from './core.js';
-import { applyBoard, savedBoard, applyLook, savedLook } from './themes.js';
+import { applyLook, savedLook } from './themes.js';
 import { OPENINGS, PUZZLES, THEMES, WINS } from './trainer-data.js';
 const $ = i => document.getElementById(i);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,12 +10,13 @@ try { P = Object.assign(P, JSON.parse(localStorage.getItem('trainer') || '{}'));
 const save = () => { try { localStorage.setItem('trainer', JSON.stringify(P)); } catch (e) {} };
 
 // ---- engine: one request at a time; a new screen makes old answers irrelevant (tok) ----
-let tok = 0, eng = null, chain = Promise.resolve(), engBad = false;
+let tok = 0, eng = null, chain = Promise.resolve();
 function ask(fen, depth, skill = 20) {
-  if (!eng) eng = new Engine(() => { const w = new Worker('engine/stockfish-19-lite-single.js'); w.onerror = () => { engBad = true; }; return w; });
+  if (!eng) eng = new Engine(() => new Worker('engine/stockfish-19-lite-single.js'));
   const run = chain.then(async () => {
-    await eng.started; eng.setOption('Skill Level', skill);
+    await Promise.race([eng.started, eng.failed]); eng.setSticky('Skill Level', skill);
     const j = await eng.analyze({ fen, turn: fen.split(' ')[1], depth, multipv: 1, limit: 6000 });
+    if (!j.lines[0]) throw new Error(j.error || 'no answer');
     return { best: j.bestmove, ev: j.lines[0], pv: j.lines[0] ? j.lines[0].pv : [] };
   });
   chain = run.catch(() => {});
@@ -36,7 +37,7 @@ const wpc = cp => winPercent({ cp: Math.max(-1000, Math.min(1000, cp)) });
 
 // ---- board ----
 let G = new Chess(), onMove = null, last = null;
-applyBoard(savedBoard()); applyLook(savedLook());
+applyLook(savedLook());
 const cg = Chessground($('board'), { coordinates: true, animation: { duration: 220 }, premovable: { enabled: false }, movable: { free: false, events: { after: (from, to) => onMove && onMove(from, to) } } });
 new ResizeObserver(() => cg.redrawAll()).observe($('board'));
 function show(side, free, arrows = []) {
@@ -53,9 +54,7 @@ const num = (i, c) => `${Math.floor(i / 2) + 1}${c === 'w' ? '.' : '...'}`;
 // Sends the position to the analyzer around this page.
 const send = id => parent === window ? '' : btn(id, 'Explain in the analyzer');
 function sendTo(id, fen) { const b = $(id); if (b) b.onclick = () => parent.postMessage({ trainerFen: fen() }, location.origin === 'null' ? '*' : location.origin); }
-addEventListener('message', e => { if (e.source === parent && e.data && typeof e.data.board === 'string') { applyBoard(e.data.board); applyLook(e.data.look); } });
-// The analyzer hides this page when it is not in use: stop thinking then.
-addEventListener('message', e => { if (e.source === parent && e.data === 'trainer-pause' && eng) eng.stop(); });
+addEventListener('message', e => { if (e.source === parent && e.data && typeof e.data.look === 'string') applyLook(e.data.look); });
 
 // ---- openings: learn and drill ----
 const flat = OPENINGS.flatMap(o => o.lines.map(l => ({ o, l })));
@@ -135,7 +134,7 @@ async function judge(before, m, side) {
 // ---- puzzles from the player's games ----
 let pi = Math.max(0, PUZZLES.findIndex((_, i) => !P.puz[i]));
 function puzzle() {
-  const my = ++tok, z = PUZZLES[pi]; G = new Chess(z.fen); last = null; let tried = false;
+  const my = ++tok, z = PUZZLES[pi]; G = new Chess(z.fen); last = null; let closed = false;
   const side = G.turn() === 'w' ? 'white' : 'black';
   $('pick').innerHTML = `<div class="dots">${PUZZLES.map((_, i) => `<button data-i="${i}" class="${P.puz[i] ? 'ok' : ''}" aria-current="${i === pi}" aria-label="Puzzle ${i + 1}${P.puz[i] ? ', solved' : ''}">${i + 1}</button>`).join('')}</div>`;
   $('pick').querySelectorAll('button').forEach(b => b.onclick = () => { pi = +b.dataset.i; puzzle(); });
@@ -143,12 +142,12 @@ function puzzle() {
   if (!z.played) coach(`<p class="who">Puzzle ${pi + 1} of ${PUZZLES.length}. You play ${side}.</p><h2>${THEMES[z.t]}</h2><p>Find the winning move.</p>`);
   $('ctl').innerHTML = btn('hint', 'Hint') + btn('sol', 'Show the answer') + btn('nx', 'Next', 'p');
   $('nx').onclick = () => { pi = (pi + 1) % PUZZLES.length; puzzle(); };
-  $('hint').onclick = () => { tried = true; coach(`<h2>${THEMES[z.t]}</h2><p>${esc(z.hint)}</p>`); };
-  $('sol').onclick = () => { tried = true; done(new Chess(z.fen).move(z.best), true); };
+  $('hint').onclick = () => { coach(`<h2>${THEMES[z.t]}</h2><p>${esc(z.hint)}</p>`); };
+  $('sol').onclick = () => { done(new Chess(z.fen).move(z.best), true); };
   $('under').innerHTML = send('ex');
   sendTo('ex', () => z.fen);
   function done(m, shown) {
-    G = new Chess(m.after); last = [m.from, m.to]; onMove = null; show(side, false, [arrow(m)]);
+    closed = true; G = new Chess(m.after); last = [m.from, m.to]; onMove = null; show(side, false, [arrow(m)]);
     if (!shown) { P.puz[pi] = 1; save(); const d = $('pick').querySelector(`[data-i="${pi}"]`); if (d) d.className = 'ok'; }
     $('hint').disabled = $('sol').disabled = true;
     coach(`<h2 class="good">${esc(m.san)}</h2>${m.san !== z.best ? `<p>This works too. The strongest move is <b>${z.best}</b>.</p>` : ''}<p>${esc(z.why)}</p>${z.played ? `<p>In the game: ${z.played}, and ${z.reply} followed.</p>` : ''}`);
@@ -158,8 +157,9 @@ function puzzle() {
     const m = new Chess(z.fen).move({ from, to, promotion: 'q' });
     if (m.san === z.best) return done(m);
     onMove && show(side, false); coach(`<h2>${esc(m.san)}</h2><p>Checking your move.</p>`);
-    let r; try { r = await score(m.after, side, 15); } catch (e) { r = { cp: -9999, pv: [] }; }
-    if (my !== tok) return;
+    let r = null; try { r = await score(m.after, side, 15); } catch (e) {}
+    if (my !== tok || closed) return; // another puzzle, or the answer was shown meanwhile
+    if (!r) { show(side, true); coach(`<h2>${esc(m.san)} could not be checked</h2><p>Stockfish gave no answer. ${esc(z.hint)}</p>`); return; }
     if (r.cp >= z.min && m.san !== z.played) return done(m);
     show(side, true); const a = r.pv[0] ? sanOf(m.after, r.pv[0]) : '';
     coach(`<h2>${esc(m.san)} does not work</h2><p>${m.san === z.played ? '<span class="bad">This is what was played in the game.</span> ' : ''}${a ? `The opponent answers <b>${esc(a)}</b>.` : ''} Look again.</p><p>${esc(z.hint)}</p>`);
@@ -184,6 +184,7 @@ function playFrom(fen, side, w) {
   $('lvl').onchange = e => { level = +e.target.value; };
   if (!w) $('bk').onclick = () => startLine(false);
   $('re').onclick = () => playFrom(fen, side, w);
+  const noAnswer = () => { if (my === tok) { busy = false; coach('<h2>Stockfish did not answer</h2><p>Tap Start again, or reload the page.</p>'); } };
   const myTurn = () => G.turn() === side[0];
   let busy = false;
   const over = () => {
@@ -195,7 +196,7 @@ function playFrom(fen, side, w) {
     return true;
   };
   $('undo').onclick = () => { if (busy || !hist.length) return; G = new Chess(hist.pop()); last = null; wait('<h2>Taken back</h2><p>Ask what he can check or take after your move.</p>'); };
-  $('best').onclick = async () => { if (busy || !myTurn() || G.isGameOver()) return; const f = G.fen(); const r = await score(f, side, 16); if (my !== tok || G.fen() !== f || !r.best) return; const m = new Chess(f).move(uci(r.best)); show(side, true, [arrow(m)]); };
+  $('best').onclick = async () => { if (busy || !myTurn() || G.isGameOver()) return; const f = G.fen(); let r; try { r = await score(f, side, 16); } catch (e) { return noAnswer(); } if (my !== tok || G.fen() !== f || !r.best) return; const m = new Chess(f).move(uci(r.best)); show(side, true, [arrow(m)]); };
   function wait(html) { busy = false; if (html) coach(html); show(side, true); onMove = mv; }
   async function mv(from, to) {
     const before = G.fen(), m = G.move({ from, to, promotion: 'q' }); hist.push(before); last = [m.from, m.to]; busy = true; onMove = null; show(side, false);
@@ -207,7 +208,7 @@ function playFrom(fen, side, w) {
       let msg = `<h2>${esc(m.san)}</h2><p>${d < 4 ? 'Good move.' : d < 12 ? `Fine, but <b>${esc(better)}</b> was better.` : `<span class="bad">Careful.</span> This allows <b>${esc(threat)}</b>. Better was <b>${esc(better)}</b>. Take back if you want to try again.`} Your winning chance: ${Math.round(wpc(b.cp))}%.</p>`;
       coach(msg);
       await reply(msg);
-    } catch (e) { busy = false; coach('<h2>Stockfish did not start</h2><p>Reload the page to try again.</p>'); }
+    } catch (e) { noAnswer(); }
   }
   async function reply(msg) {
     const f = G.fen(), r = await ask(f, level < 20 ? 8 : 15, level);
@@ -217,7 +218,7 @@ function playFrom(fen, side, w) {
     wait(msg + `<p>Stockfish played <b>${esc(m.san)}</b>. What does it attack?</p>`);
   }
   coach(intro);
-  if (myTurn()) wait(); else { busy = true; show(side, false); reply(intro).catch(() => { busy = false; }); }
+  if (myTurn()) wait(); else { busy = true; show(side, false); reply(intro).catch(noAnswer); }
 }
 
 const modes = { learn: () => startLine(false), puzzle, win: winMode };

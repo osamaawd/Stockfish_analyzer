@@ -53,14 +53,6 @@ export function moveAccuracy(before, after) { // mover-POV win% before / after
   return Math.max(0, Math.min(100, a + 1)); // lila adds +1 "uncertainty bonus"
 }
 
-// lichess-style judgement from mover-POV winning-chance drop.
-export function judge(delta) {
-  if (delta >= 0.3) return 'blunder';
-  if (delta >= 0.2) return 'mistake';
-  if (delta >= 0.1) return 'inaccuracy';
-  return null;
-}
-
 const stdDev = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length); };
 
 // lila AccuracyPercent.gameAccuracy: volatility-weighted mean averaged with harmonic mean, per colour.
@@ -97,12 +89,11 @@ export function fmtEval(ev) {
   if (!ev) return '…';
   if (ev.mateIn0) return ev.mateIn0 > 0 ? '1-0' : '0-1';
   if (ev.draw) return '½-½';
-  if (ev.mate !== undefined) return (ev.mate > 0 ? '+M' : '-M') + Math.abs(ev.mate);
+  if (ev.mate !== undefined) return (ev.mate > 0 ? '+M' : '−M') + Math.abs(ev.mate);
   const v = ev.cp / 100;
   return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
 }
 
-// UCI engine driver. `worker` needs postMessage(string) and an assignable onmessage.
 // Positions Stockfish refuses (it quits when it gets one). Returns the reason in plain words, or ''.
 export function engineProblem(fen) {
   const [board, turn] = fen.split(' ');
@@ -117,10 +108,15 @@ export function engineProblem(fen) {
   if (/p/i.test(rows[0] + rows[7])) return 'A pawn cannot stand on the first or last rank.';
   return '';
 }
+// UCI engine driver. A worker needs postMessage(string) and an assignable onmessage.
 export class Engine {
   // make(): returns a fresh worker. Used again if the engine ignores 'stop' (then it is restarted).
-  constructor(make) {
+  // onFail(reason): the engine could not start at all.
+  constructor(make, onFail) {
     this.make = make;
+    this.onFail = onFail;
+    this.dead = '';        // why this engine will never answer
+    this.failed = new Promise(r => (this._failed = r));
     this.restarts = 0;
     this.next = null;      // queued search (latest wins)
     this.sticky = {};      // options re-applied after a restart (e.g. Hash)
@@ -135,10 +131,15 @@ export class Engine {
     this.waiters = [];
     this.opts = {};
     this.name = 'Stockfish';
-    this.w.onerror = () => { if (this.w === worker && this.job && this.job.sent) this._crash('The engine stopped unexpectedly.'); };
+    let up = false;
+    this.w.onerror = e => {
+      if (this.w !== worker || this.dead) return;
+      if (up) this._crash('The engine stopped unexpectedly.');
+      else this._fail((e && e.message) || 'the engine file could not be loaded');
+    };
     this.w.onmessage = e => { if (this.w === worker) this._line(String(typeof e === 'string' ? e : e.data)); };
     this.ready = this._init();
-    this.ready.then(() => { if (this.w === worker) this._started(); });
+    this.ready.then(() => { if (this.w === worker) { up = true; this._started(); } });
   }
   send(c) { this.w.postMessage(c); }
   _wait(pred) { return new Promise(res => this.waiters.push({ pred, res })); }
@@ -146,7 +147,9 @@ export class Engine {
     // Resend 'uci' until answered: some builds drop commands sent before the WASM finished loading.
     let got = false;
     const ok = this._wait(l => l === 'uciok').then(() => (got = true));
-    for (let i = 0; !got && i < 30; i++) { this.send('uci'); await Promise.race([ok, new Promise(r => setTimeout(r, 1500))]); }
+    // No limit on the number of tries: on a slow connection the first download can take minutes.
+    const w = this.w;
+    while (!got && this.w === w && !this.dead) { this.send('uci'); await Promise.race([ok, new Promise(r => setTimeout(r, 1500))]); }
     await ok;
     for (const [k, v] of Object.entries(this.sticky)) this.setOption(k, v);
     this.send('isready');
@@ -185,6 +188,13 @@ export class Engine {
       }
     }
   }
+  _fail(reason) {
+    if (this.dead) return;
+    this.dead = reason;
+    for (const j of [this.job, this.next]) if (j) { j.error = reason; j.cancelled = false; j.resolve(j); }
+    this.job = this.next = null;
+    this._failed(reason); if (this.onFail) this.onFail(reason);
+  }
   // The engine gave up: answer the search with an error (so nobody waits for ever) and start a fresh engine.
   _crash(reason) {
     const j = this.job, w = this.w;
@@ -195,9 +205,9 @@ export class Engine {
     this._start();
   }
   // Search a position. Returns a promise of the finished job (job.cancelled when superseded).
-  analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, nodes, moves, clear, onInfo }) { // nodes: work limit; moves: search only these; clear: forget earlier searches first; // limit: stop at this many ms even if the depth is not reached
+  analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, nodes, moves, clear, onInfo }) { // limit: stop at this many ms even if the depth is not reached; nodes: work limit; moves: search only these; clear: forget earlier searches first
     if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); this.next = null; }
-    const bad = engineProblem(fen);
+    const bad = engineProblem(fen) || this.dead;
     if (bad) { if (this.job) this._stopJob(); return Promise.resolve({ fen, turn, lines: [], depth: 0, bestmove: null, error: bad }); }
     let resolve; const p = new Promise(r => (resolve = r));
     this.next = { fen, turn, maxDepth: depth, multipv, movetime, limit, nodes, moves, clear, onInfo, resolve, lines: [], depth: 0 };
@@ -241,8 +251,11 @@ export class Engine {
     this.send(`position fen ${j.fen}`);
     this.send(j.movetime ? `go movetime ${j.movetime}` : `go depth ${j.maxDepth}${j.limit ? ` movetime ${j.limit}` : ''}${j.nodes ? ` nodes ${j.nodes}` : ''}${j.moves ? ` searchmoves ${j.moves.join(' ')}` : ''}`);
   }
-  newGame() { this.send('ucinewgame'); }
-  terminate() { this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {} }
+  terminate() {
+    this.dead = this.dead || 'stopped';
+    for (const j of [this.job, this.next]) if (j) { j.cancelled = true; j.resolve(j); }
+    this.next = null; this.job = null; try { this.w.terminate && this.w.terminate(); } catch (e) {}
+  }
 }
 
 // ---------- chess.com-style move classification ----------

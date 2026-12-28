@@ -10,7 +10,7 @@ const opp = c => (c === 'w' ? 'b' : 'w');
 const uciMove = u => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 const sqOf = (f, r) => String.fromCharCode(97 + f) + (r + 1);
 const F = s => s.charCodeAt(0) - 97, R = s => +s[1] - 1;
-export const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (a.some(x => / and |, /.test(x)) && a.length < 3 ? ', and ' : ' and ') + a[a.length - 1];
+export const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (a.some(x => / and |, /.test(x)) ? ', and ' : ' and ') + a[a.length - 1];
 const pieces = (c, color) => c.board().flat().filter(p => p && (!color || p.color === color));
 const at = p => `${N[p.type]} on ${p.square}`;
 
@@ -103,7 +103,7 @@ export function ideas(fen, uci, threat, prev) {
     if (prev && prev.captured && prev.to === m.to && net >= 0) add(64, 'back', `takes back on ${m.to}`);
     else if (!back.length) add(m.captured === 'p' ? 62 : 92, 'win', `takes the ${cap} for free`);
     else if (net > 0 && risk > 0) add(m.captured === 'p' ? 60 : 88, 'win', net === 2 && m.captured === 'r' ? `wins a rook for a ${N[m.piece]}` : `takes the ${cap} and wins material even after the recapture`);
-    else if (net > 0) add(m.captured === 'p' ? 60 : 90, 'win', `takes the ${cap}, and taking back would cost ${SIDE[he]} more`);
+    else if (net > 0) add(m.captured === 'p' ? 60 : 90, 'win', `takes the ${cap} (taking back would cost ${SIDE[he]} more)`);
     else if (net === 0) add(66, 'trade', V[m.captured] === V[m.piece] ? m.piece === m.captured ? `trades ${N[m.piece]}s on ${m.to}` : `trades the ${N[m.piece]} for the ${cap}` : `trades pieces on ${m.to}`);
     else add(80, 'sac', `gives up the ${N[m.piece]} for the ${cap}`);
   } else if (!safe && risk >= 2 && !c0.inCheck()) add(80, 'sac', `offers the ${N[type]} on ${m.to}`);
@@ -167,7 +167,7 @@ export function ideas(fen, uci, threat, prev) {
     if (isPassed(c1, m.to, me)) add(eg ? 58 : 40, 'passed', isPassed(c0, m.from, me) ? 'pushes the passed pawn' : 'creates a passed pawn');
   }
   if (m.piece === 'r' && F(m.from) !== F(m.to) && fileOf(c1, F(m.to), me) === 0) add(40, 'file', `puts the rook on the ${fileOf(c1, F(m.to)) === 0 ? '' : 'half-'}open ${m.to[0]}-file`);
-  if (m.piece === 'r' && R(m.to) === (me === 'w' ? 6 : 1)) add(45, 'seventh', 'brings the rook to the seventh rank, close to the pawns and the king'.replace('seventh', me === 'w' ? 'seventh' : 'second'));
+  if (m.piece === 'r' && R(m.to) === (me === 'w' ? 6 : 1)) add(45, 'seventh', `puts the rook on the ${me === 'w' ? 'seventh' : 'second'} rank, close to the enemy pawns`);
   if (m.piece === 'n' && safe && (me === 'w' ? R(m.to) >= 3 : R(m.to) <= 4)) {
     const d = me === 'w' ? 1 : -1, chase = [-1, 1].some(x => { const f = F(m.to) + x; if (f < 0 || f > 7) return false; for (let r = R(m.to) + d; r >= 0 && r < 8; r += d) { const p = c1.get(sqOf(f, r)); if (p && p.type === 'p' && p.color === he) return true; } return false; });
     const held = [-1, 1].some(x => { const f = F(m.to) + x, r = R(m.to) - d; const p = f >= 0 && f < 8 && r >= 0 && r < 8 && c1.get(sqOf(f, r)); return p && p.type === 'p' && p.color === me; });
@@ -308,17 +308,19 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
   const settled = settle(a.fen, a.lines[0] ? a.lines[0].pv : []), m0 = material(new Chess(b.fen).board(), me), mEnd = material(new Chess(settled).board(), me);
   const sac = (() => { const x = new Chess(a.fen); for (const u of (a.lines[0] ? a.lines[0].pv : []).slice(0, 2)) { try { x.move(uciMove(u)); } catch (e) { break; } } return material(x.board(), me) <= m0 - 2; })();
   const cls = m.san.endsWith('#') ? 'best' : ctx.cls || classifyMove({
-    before: wb / 100, after: wa / 100, alt: altW == null ? null : altW / 100, isBest, book: !!ctx.book, forced: legal === 1,
+    before: wb / 100, after: wa / 100, alt: altW == null ? null : altW / 100, isBest, book: !!ctx.book && loss < 30, forced: legal === 1,
     sacrifice: sac, recapture: !!(prev && prev.captured && prev.to === m.to), prevBad: !!ctx.prevBad });
   const bad = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls);
   const id = ideas(b.fen, uci, tb, ctx.prev), why = [], out = { cls, san: m.san, color: me, num: +b.fen.split(' ')[5], wb, wa, bad, isBest, why, arrows: [] };
   let lesson = 'good';
-  const does = phrase(id.filter(x => x.w >= 30), 3);
+  const most = ctx.cls ? 2 : 3; // the review has less room than the Explain tab
+  const does = phrase(id.filter(x => x.w >= 30), most);
+  const mated = e => e.mate !== undefined && (me === 'w' ? e.mate < 0 : e.mate > 0), mating = e => e.mate !== undefined && !mated(e) && e.mate !== 0;
 
   if (bad) {
     const nice = id.filter(x => x.w >= 36 && !['sac', 'discover'].includes(x.k));
     if (nice.length) why.push(`${m.san} has a point: it ${phrase(nice, 2)}. But it has a problem.`);
-    const ae = a.ev, be = b.ev, mated = e => e.mate !== undefined && (me === 'w' ? e.mate < 0 : e.mate > 0), mating = e => e.mate !== undefined && !mated(e) && e.mate !== 0;
+    const ae = a.ev, be = b.ev;
     const r = reply && new Chess(a.fen).move(uciMove(reply)), rid = reply ? ideas(a.fen, reply, null, m).filter(x => x.w >= 50) : [];
     const bid = bestUci ? ideas(b.fen, bestUci, tb, ctx.prev) : [], big = bid.find(x => ['win', 'promo'].includes(x.k) && x.w >= 86);
     let found = false;
@@ -357,7 +359,7 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
     }
     if (!found) {
       const d = best ? quietDiff(settled, settle(b.fen, best.pv, 8), me) : [];
-      why.push(d.length ? `No material is lost, but the position gets worse: ${andList(d)}.` : `No material is lost at once. Stockfish simply finds more for ${SIDE[me]} in ${new Chess(b.fen).move(uciMove(bestUci)).san}, and the lines below show the difference.`);
+      why.push(d.length ? `No material is lost, but the position gets worse: ${andList(d)}.` : `No material is lost at once. Stockfish simply finds more for ${SIDE[me]} in ${new Chess(b.fen).move(uciMove(bestUci)).san}${ctx.cls ? '' : ', and the lines below show the difference'}.`);
       if (r && !why.join().includes(r.san)) why.push(`${SIDE[he]}'s best answer is <b>${r.san}</b>${rid.length && rid[0].w >= 36 ? `, which ${phrase(rid, 2)}` : ''}.`);
       lesson = 'slow';
     }
@@ -365,11 +367,12 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
     if (m.san.endsWith('#')) why.push('It is checkmate. The king is attacked, cannot move away, and nothing can block or capture.');
     else {
       if (legal === 1) why.push('It is the only legal move.');
-      why.push(does ? `${m.san} ${does}.` : `${m.san} improves the position quietly and gives nothing away.`);
+      why.push(does ? `${m.san} ${does}.` : loss < 2 || isBest ? `${m.san} improves the position quietly and gives nothing away.` : `${m.san} is a quiet move without a concrete point.`);
+      if (mating(a.ev)) why.push(Math.abs(a.ev.mate) === 1 ? 'Checkmate follows on the next move.' : `It forces checkmate in ${Math.abs(a.ev.mate)} more moves.`);
       if (tb && !tb.mate && tb.drop >= 12) why.push(`${SIDE[he]} was threatening ${tb.san}. After ${m.san} that idea no longer works well.`);
       if (cls === 'brilliant') why.push(`It gives up material on purpose, and it works because ${a.ev.mate !== undefined ? 'checkmate follows' : 'the attack or the threats are worth more than the material'}.`);
       const gain = mEnd - m0;
-      if (gain >= 1 && !['win', 'promo'].includes(id[0] && id[0].k)) why.push(`With best play it wins ${lostWords(gain)} in the next few moves.`);
+      if (gain >= 1 && !mating(a.ev) && !['win', 'promo'].includes(id[0] && id[0].k)) why.push(`With best play it wins ${lostWords(gain)} in the next few moves.`);
       if (isBest && alt && legal > 1) {
         const as = new Chess(b.fen).move(uciMove(alt.pv[0])).san, gap = wb - altW;
         if (gap >= 15) { why.push(`It is also the only strong move here. The next best, ${as}, drops the winning chance from ${Math.round(wb)}% to ${Math.round(altW)}%.`); lesson = 'only'; }
@@ -379,11 +382,12 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
       const top = id[0] && id[0].k; if (lesson === 'good') lesson = { develop: 'develop', castle: 'castle', win: 'take' }[top] || (does ? 'good' : 'quiet');
       if (cls === 'book') why.push('It is a known opening move that has been played in many games.');
     }
-    if (wa < 25 && !m.san.endsWith('#')) why.push(`${SIDE[me]} is still worse. This is the most stubborn way to play on.`.replace('This is the most stubborn way', isBest ? 'This is the most stubborn way' : 'It is a reasonable way'));
+    if (mated(a.ev)) why.push(`${SIDE[me]} cannot stop checkmate any more.`);
+    else if (wa < 25 && !m.san.endsWith('#')) why.push(`${SIDE[me]} is still worse. This is the most stubborn way to play on.`.replace('This is the most stubborn way', isBest ? 'This is the most stubborn way' : 'It is a reasonable way'));
   }
   if (!isBest && bestUci && cls !== 'book') {
     const bi = ideas(b.fen, bestUci, tb, ctx.prev), s = new Chess(b.fen).move(uciMove(bestUci));
-    out.better = { uci: bestUci, san: s.san, t: phrase(bi.filter(x => x.w >= 30), 3) || (loss < 2 ? 'is about as good' : bad ? (wb >= 60 ? 'keeps the advantage without giving anything away' : wb >= 40 ? 'keeps the game balanced' : 'puts up more resistance') : 'is slightly more accurate'), line: walk(b.fen, best.pv, 5, ctx.prev), w: wb };
+    out.better = { uci: bestUci, san: s.san, t: phrase(bi.filter(x => x.w >= 30), most) || (loss < 2 ? 'is about as good' : bad ? (wb >= 60 ? 'keeps the advantage without giving anything away' : wb >= 40 ? 'keeps the game balanced' : 'puts up more resistance') : 'is slightly more accurate'), line: walk(b.fen, best.pv, 5, ctx.prev), w: wb };
     out.arrows.push({ orig: s.from, dest: s.to, brush: 'green' });
   }
   if (a.lines[0]) { out.next = walk(a.fen, a.lines[0].pv, 5, m); if (bad && reply) out.arrows.push({ orig: reply.slice(0, 2), dest: reply.slice(2, 4), brush: 'red' }); }

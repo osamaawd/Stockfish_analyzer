@@ -377,7 +377,7 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 #busy{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(0,0,0,.55);color:#fff;font:700 24px 'Barlow Condensed',sans-serif}#busy[hidden]{display:none}
 .edbox label{display:inline-flex;gap:6px;align-items:center;min-height:36px;font-size:14px}.edbox input[type=checkbox]{width:20px;height:20px;accent-color:var(--felt)}
 .edbox select{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 8px}
-#edErr{color:var(--blun);font-size:14px;margin:0}#edErr:empty{display:none}.edbox .btn:disabled{opacity:.45}
+#edErr{color:var(--blun);font-size:14px;margin:0}#edErr.warn{color:var(--mist)}#edErr:empty{display:none}.edbox .btn:disabled{opacity:.45}
 </style>
 <div class="dlg" id="edDlg" hidden role="dialog" aria-label="Set up a position"><div class="edbox">
   <h2>Set up a position</h2>
@@ -420,6 +420,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v14/app.js"></script>
+<script type="module" src="v15/app.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ import { Chessground } from '../lib/chessground.js';
 import { BOARDS, boardImage, applyBoard, savedBoard, saveBoard, applyLook, savedLook, saveLook } from './themes.js';
 import { toGrey, locate, readBoard, loadModel, interpret, flipMap } from './vision.js';
 import { explainMove, overview, toThreat, passFen, ideas, phrase, walk, standing, materialText, evFor } from './explain.js';
-import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material } from './core.js';
+import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material, engineProblem } from './core.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -221,6 +221,7 @@ $('bBest').onclick = () => {
 // ---------- coach: one message about the position on the board ----------
 const WHAT = { brilliant: 'is brilliant', great: 'is a great move', best: 'is the best move', excellent: 'is excellent', good: 'is good',
   book: 'is a book move', inaccuracy: 'is an inaccuracy', mistake: 'is a mistake', miss: 'is a missed chance', blunder: 'is a blunder' };
+const mateKeep = new Map(); // positions Stockfish refuses -> the quick mate the app found
 const reasons = new WeakMap(); // review -> sentences already worked out
 // The most useful sentence of the full explanation, worked out from the review's own evaluations.
 function reasonFor(r, k) {
@@ -257,6 +258,7 @@ function coachHtml() {
     return msg('', `${S.moves.length ? 'Your own line' : 'You played'}: ${esc(m.san)}`, S.moves.length ? '<button data-c="back">Back to the game</button>' : 'Tap Explain to learn what this move does.');
   }
   if (!S.moves.length) return S.startFen === START ? msg('', 'Load a game to review', '<button data-c="last">Get my last chess.com game</button>, or play moves on the board.')
+    : engineProblem(S.startFen) ? (mateKeep.get(S.startFen) || {}).n ? msg(badge('best', true), `${S.startFen.split(' ')[1] === 'w' ? 'White' : 'Black'} has mate in ${mateKeep.get(S.startFen).n}`, `Found by the app itself. Stockfish refuses this position: ${engineProblem(S.startFen)}`, evNow) : msg('', 'Stockfish refuses this position', `${engineProblem(S.startFen)} Tap Explain to look for a quick mate.`, evNow)
     : msg('', 'Position loaded', `It is ${S.startFen.split(' ')[1] === 'w' ? 'White' : 'Black'}'s move. Tap Explain to see what matters here.`);
   if (!r) return S.reviewing ? msg('', 'Reviewing the game…', 'The first results appear in a few seconds.') : msg('', 'Ready to review', 'Tap Review and Stockfish will check every move of this game.');
   if (!S.ply) return msg('', r.partial ? 'First results' : 'Game review', `Accuracy: White <b>${r.acc.w != null ? r.acc.w.toFixed(1) + '%' : '–'}</b>, Black <b>${r.acc.b != null ? r.acc.b.toFixed(1) + '%' : '–'}</b>. Tap Next to go through the moves.`);
@@ -471,16 +473,60 @@ async function xThreat(info, tok) {
   }
   return X.pass.get(key);
 }
+// Stockfish refuses some set-up positions (nine pawns, for example). Then the app looks for a quick mate itself.
+const uciM = m => m.from + m.to + (m.promotion || '');
+async function quickMate(fen, alive) {
+  const c = new Chess(fen), all = c.moves({ verbose: true }), one = all.filter(m => /#/.test(m.san));
+  if (one.length) return { n: 1, moves: one, line: [one[0]] };
+  const two = []; let t = Date.now();
+  for (const m of all) {
+    if (Date.now() - t > 40) { await new Promise(r => setTimeout(r)); if (!alive()) return null; t = Date.now(); }
+    const d = new Chess(m.after), rs = d.moves({ verbose: true }); let line = null;
+    if (!rs.length) continue;
+    const ok = rs.every(r => { const x = new Chess(r.after).moves({ verbose: true }).find(y => /#/.test(y.san)); if (x) line = [m, r, x]; return !!x; });
+    if (ok) two.push({ m, line, n: rs.length });
+  }
+  two.sort((a, b) => a.n - b.n); // fewest replies first: the easiest to follow
+  if (two.length) return { n: 2, moves: two.map(x => x.m), line: two[0].line };
+  // No mate for this side. Is it getting mated instead, whatever it plays?
+  const lost = all.length && all.every(m => new Chess(m.after).moves().some(x => /#/.test(x)));
+  return { n: 0, moves: [], lost };
+}
+async function noEngine(fen, bad, alive, put) {
+  const side = fen.split(' ')[1] === 'w' ? 'White' : 'Black', why = `<h3>Stockfish cannot evaluate this position</h3><p>${esc(bad)} Stockfish only accepts positions that can happen in a real game.</p>`;
+  const fix = '<p>If a piece was read wrongly, open <b>Set up a position</b> in the Explain tab and correct it.</p>';
+  if (!mateKeep.has(fen)) {
+    put(why + '<p class="empty">Looking for a quick mate without Stockfish…</p>'); await new Promise(r => setTimeout(r, 30));
+    const q = await quickMate(fen, alive); if (!q || !alive()) return;
+    mateKeep.set(fen, q);
+  }
+  const q = mateKeep.get(fen);
+  if (!alive()) return;
+  if (q.lost) { evNow = { mate: side === 'White' ? -1 : 1 }; renderEvalBar(); put(`<h2 class="xh"><span>${side} cannot stop mate</span></h2><p>Whatever ${side} plays, ${side === 'White' ? 'Black' : 'White'} mates on the next move. Play any reply on the board to see it.</p>${why}`); return; }
+  if (!q.n) { put(`${why}<p>I also looked for a quick mate without Stockfish: ${side} has no forced mate in 1 or 2 moves.</p>${fix}`); return; }
+  const first = uciM(q.moves[0]), num = new Chess(fen).moveNumber(), l = q.line;
+  evNow = { mate: side === 'White' ? q.n : -q.n }; renderEvalBar();
+  S.live = { fen, lines: [{ ...evNow, pv: l.map(uciM), multipv: 1, depth: 0 }], depth: 0, nps: 0 };
+  X.arrows = [{ orig: first.slice(0, 2), dest: first.slice(2, 4), brush: 'green' }]; cg.setAutoShapes(shapes()); renderJudge();
+  put(`<h2 class="xh">${badge('best', true)}<span>${side} has mate in ${q.n}</span></h2><p>${q.moves.length === 1 ? 'There is one move that forces it' : `${q.moves.length} moves force it`}. Tap one to play it:</p>
+    <div class="row">${q.moves.map(m => `<button class="btn alt" data-mate="${uciM(m)}">${esc(m.san)}</button>`).join('')}</div>
+    <p>For example: <b>${num}${side === 'White' ? '.' : '…'} ${l.map(m => esc(m.san)).join(' ')}</b>${q.n === 2 ? '. Every other reply also ends in mate on the next move' : ''}.</p>${why}<p>This mate was found by the app itself, by trying every move.</p>${fix}`);
+}
+document.addEventListener('click', e => { const b = e.target.closest('button[data-mate]'); if (b) playUcis([b.dataset.mate]); });
 async function explainNow() {
   const tok = ++X.tok, fen = curFen(), m = curMove();
   X.arrows = []; S.live = null; cg.setAutoShapes(shapes());
   $('xNow').innerHTML = `<p class="empty">Stockfish is studying ${m ? esc(m.san) : 'the position'}…</p>`;
   $('xPos').innerHTML = ''; $('xBack').disabled = !m; $('xReply').disabled = true;
-  const cur = await xInfo(fen, tok); if (!cur || tok !== X.tok) return;
+  const bad = engineProblem(fen);
+  if (bad && !terminalInfo(fen)) { engine.stop(); return noEngine(fen, bad, () => tok === X.tok && X.on, h => { $('xNow').innerHTML = h; }); }
+  const cur = await xInfo(fen, tok);
+  if (!cur) { if (tok === X.tok) $('xNow').innerHTML = '<p class="empty">Stockfish gave no answer for this position. Please try again.</p>'; return; }
+  if (tok !== X.tok) return;
   if (!cur.term) { S.live = { fen, lines: cur.lines, depth: cur.depth, nps: 0 }; $('xReply').disabled = false; }
   evNow = cur.ev; renderEvalBar();
   let ex = null;
-  if (m) {
+  if (m && !engineProblem(m.before)) {
     const b = await xInfo(m.before, tok); if (!b || tok !== X.tok) return;
     const tb = await xThreat(b, tok); if (tb === undefined || tok !== X.tok) return;
     const ta = await xThreat(cur, tok); if (ta === undefined || tok !== X.tok) return;
@@ -564,7 +610,9 @@ function edDraw() {
   $('edTools').innerHTML = ['wP', 'wN', 'wB', 'wR', 'wQ', 'wK', '', 'bP', 'bN', 'bB', 'bR', 'bQ', 'bK'].map(t => `<button type="button" data-t="${t}" aria-pressed="${ED.tool === t}" aria-label="${t ? (t[0] === 'w' ? 'White ' : 'Black ') + PN[t[1].toLowerCase()] : 'Eraser'}">${t ? edPiece(t) : 'Erase'}</button>`).join('');
   $('edTurn').value = ED.turn;
   const fen = edFen(), err = edCheck(fen);
-  $('edFen').value = fen; $('edErr').textContent = err; $('edOk').disabled = !!err;
+  const odd = err ? '' : engineProblem(fen); // possible to load, but Stockfish will refuse it
+  $('edFen').value = fen; $('edErr').textContent = err || (odd ? `${odd} If a piece was read wrongly, correct it here. Otherwise the app can only look for a quick mate, because Stockfish refuses such positions.` : '');
+  $('edErr').classList.toggle('warn', !!odd); $('edOk').disabled = !!err;
 }
 $('edBoard').onclick = e => { const b = e.target.closest('button'); if (!b) return; const q = b.dataset.q; if (ED.pic) ED.pic.unsure.delete(q); if (!ED.tool || ED.map[q] === ED.tool) delete ED.map[q]; else ED.map[q] = ED.tool; edDraw(); };
 $('edTools').onclick = e => { const b = e.target.closest('button'); if (b) { ED.tool = b.dataset.t; edDraw(); } };
@@ -606,6 +654,7 @@ async function readPicture(b) {
   busy('Reading the pieces…'); await breathe();
   const sq = readBoard(await pieceModel(), PIC.grey, b), r = interpret(PIC.grey, b, sq);
   PIC.box = b; ED.map = r.map; ED.pic = { unsure: new Set(r.unsure), turnSeen: !!r.turn };
+  ED.pic.sure = r.labels;
   S.orient = r.flipped ? 'black' : 'white'; store.set('orient', S.orient); syncBoard(); renderPlayers(); renderEvalBar();
   ED.turn = r.turn || (r.flipped ? 'b' : 'w'); for (const x of 'KQkq') $('ed' + x).checked = true;
   if (/is in check, so/.test(edCheck(edFen()))) { ED.turn = ED.turn === 'w' ? 'b' : 'w'; ED.pic.turnSeen = true; }
@@ -696,11 +745,17 @@ function analyzeCurrent() {
   }
   const token = ++liveToken;
   S.live = null;
+  const bad = engineProblem(fen);
+  if (bad) {
+    engine.stop(); $('ebig').textContent = '–'; $('emeta').textContent = 'No evaluation'; cg.setAutoShapes(shapes());
+    noEngine(fen, bad, () => token === liveToken && !X.on, h => { $('lines').innerHTML = h; $('ebig').textContent = evNow ? fmtEval(evNow) : '–'; });
+    return;
+  }
   $('emeta').textContent = 'Thinking…';
   engine.analyze({
     fen, turn: c.turn(), depth: S.set.depth >= 99 ? 245 : S.set.depth, multipv: S.set.lines,
     onInfo: j => { if (token !== liveToken) return; S.live = j; if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; if (token === liveToken) renderLive(); }); } },
-  }).then(j => { if (token === liveToken && !j.cancelled) { S.live = j; renderLive(true); } });
+  }).then(j => { if (token !== liveToken || j.cancelled) return; if (j.error) { $('emeta').textContent = 'Stockfish gave no answer: ' + j.error; return; } S.live = j; renderLive(true); });
 }
 function renderLive(done) {
   const j = S.live;
@@ -773,6 +828,8 @@ async function runReview() {
   if (!S.moves.length) { toast('Load a game first'); return; }
   if (engineFailed) { toast('The engine is not available'); return; }
   if (S.reviewing) return;
+  const bad = [S.startFen, ...S.moves.map(m => m.after)].map(engineProblem).find(Boolean);
+  if (bad) { toast('Stockfish cannot review this game: ' + bad); return; }
   const token = ++reviewToken, depth = +$('rDepth').value, fast = $('rMode').value === 'fast';
   S.set.rdepth = depth; S.set.rfast = fast; store.set('set', S.set);
   S.reviewing = true; S.review = null; liveToken++; engine.stop();
@@ -972,7 +1029,10 @@ function resetGame(headers, startFen, moves) {
 function loadFen(fen) {
   fen = fen.trim().split(/\s+/).slice(0, 6).join(' ');
   if (fen.split(' ').length === 4) fen += ' 0 1';
-  try { new Chess(fen); } catch (e) { toast('Invalid FEN: ' + e.message); return false; }
+  try {
+    new Chess(fen);
+    if (new Chess(passFen(fen)).inCheck()) { const w = fen.split(' ')[1] === 'w'; toast(`${w ? 'Black' : 'White'} is in check, so it must be ${w ? "Black's" : "White's"} move.`); return false; }
+  } catch (e) { toast('Invalid FEN: ' + e.message); return false; }
   resetGame({}, fen, []);
   store.set('pgn', fen);
   return true;
@@ -1212,7 +1272,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=14').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=15').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

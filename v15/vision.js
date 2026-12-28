@@ -177,14 +177,52 @@ function highlighted(g, b) {
   }
   return out;
 }
+// Which side is at the bottom, from the rank numbers printed on the board: the 8 is clearly wider than the 1.
+// Returns true (Black at the bottom), false (White) or null when the numbers cannot be read.
+export function flippedByLabels(g, b) {
+  const q = b.size / 8;
+  if (q < 24) return null;
+  for (const right of [false, true]) {
+    const found = [];
+    for (let r = 0; r < 8; r++) {
+      const w = Math.round(q * 0.27), h = Math.round(q * 0.34), x0 = Math.round(right ? b.x + b.size - w - q * 0.015 : b.x + q * 0.015), y0 = Math.round(b.y + r * q + q * 0.015), v = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) v[y * w + x] = g.d[Math.max(0, Math.min(g.h - 1, y0 + y)) * g.w + Math.max(0, Math.min(g.w - 1, x0 + x))];
+      const bg = [...v].sort((p, s) => p - s)[v.length >> 1], seen = new Uint8Array(w * h); let best = null;
+      for (const cut of [40, 24, 13]) { // strong marks first, faint numbers last
+        seen.fill(0);
+        for (let i = 0; i < v.length; i++) {
+          if (seen[i] || Math.abs(v[i] - bg) < cut) continue;
+          const st = [i]; seen[i] = 1; let a = w, c = 0, t = h, e = 0, n = 0;
+          while (st.length) {
+            const k = st.pop(), x = k % w, y = (k / w) | 0; n++; a = Math.min(a, x); c = Math.max(c, x); t = Math.min(t, y); e = Math.max(e, y);
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const z = Y * w + X; if (!seen[z] && Math.abs(v[z] - bg) >= cut) { seen[z] = 1; st.push(z); } }
+          }
+          const W = c - a + 1, H = e - t + 1; // a digit: whole inside the corner, taller than wide, of a sensible size
+          if (a > 0 && t > 0 && c < w - 1 && e < h - 1 && H >= q * 0.09 && H <= q * 0.27 && W >= q * 0.02 && W <= H * 0.95 && n > H && (!best || H > best.H)) best = { W, H, y: t, x: a };
+        }
+        if (best) break;
+      }
+      found.push(best);
+    }
+    const ok = found.filter(Boolean), top = found[0], bot = found[7];
+    if (ok.length < 5 || !top || !bot) continue;
+    const H = ok.map(o => o.H).sort((p, s) => p - s)[ok.length >> 1], Y = ok.map(o => o.y).sort((p, s) => p - s)[ok.length >> 1];
+    const like = o => Math.abs(o.H - H) <= Math.max(1.5, H * 0.2) && Math.abs(o.y - Y) <= Math.max(2, H * 0.3);
+    if (ok.filter(like).length < 5 || !like(top) || !like(bot)) continue;
+    const k = top.W / bot.W;
+    if (k > 1.25) return false;
+    if (k < 0.8) return true;
+  }
+  return null;
+}
 // Seen squares -> { map: {e4:'wP'}, unsure: ['e4'], turn: 'w'|'b'|null, flipped }
 export function interpret(g, b, sq) {
   let s = 0, n = 0; // pieces normally stand nearer their own side
   sq.forEach((x, i) => { if (!x.piece) return; const w = /K$/.test(x.piece) ? 2 : 1, r = 3.5 - (i >> 3); s += (x.piece[0] === 'w' ? -r : r) * w; n += w; });
-  const flipped = n > 0 && s < 0; // white pieces at the top
+  const labels = flippedByLabels(g, b), flipped = labels !== null ? labels : n > 0 && s < 0; // the printed numbers decide; otherwise white pieces at the top
   const name = i => { const f = i % 8, r = i >> 3; return flipped ? 'hgfedcba'[f] + (r + 1) : 'abcdefgh'[f] + (8 - r); };
   const map = {}, unsure = []; sq.forEach((x, i) => { if (x.piece) map[name(i)] = x.piece; if (x.p < 0.85) unsure.push(name(i)); });
   const h = highlighted(g, b), full = h.filter(i => sq[i].piece), turn = h.length === 2 && full.length === 1 ? (sq[full[0]].piece[0] === 'w' ? 'b' : 'w') : null;
-  return { map, unsure, turn, flipped };
+  return { map, unsure, turn, flipped, labels: labels !== null };
 }
 export function flipMap(map) { const o = {}; for (const k in map) o['hgfedcba'['abcdefgh'.indexOf(k[0])] + (9 - k[1])] = map[k]; return o; }

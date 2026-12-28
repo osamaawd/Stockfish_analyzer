@@ -59,6 +59,9 @@ Review screen
 Board themes
   Settings > Board theme: nine colour themes (Green is the default). Used on every board, also in the trainer.
 
+Positions Stockfish refuses
+  More than 8 pawns, or more extra pieces than promotions allow. The app says why and looks for a mate in 1 or 2 itself.
+
 Opening trainer
   Button at the top: London System, Caro-Kann and Slav with a reason for every move, practice from memory,
   puzzles, and winning positions to play out against Stockfish.

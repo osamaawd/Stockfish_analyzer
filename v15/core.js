@@ -103,6 +103,20 @@ export function fmtEval(ev) {
 }
 
 // UCI engine driver. `worker` needs postMessage(string) and an assignable onmessage.
+// Positions Stockfish refuses (it quits when it gets one). Returns the reason in plain words, or ''.
+export function engineProblem(fen) {
+  const [board, turn] = fen.split(' ');
+  for (const [name, p] of [['White', 'PNBRQK'], ['Black', 'pnbrqk']]) {
+    const n = [...p].map(x => board.split(x).length - 1);
+    if (n[5] !== 1) return `${name} must have exactly one king.`;
+    if (n[0] > 8) return `${name} has ${n[0]} pawns, but a side can never have more than 8.`;
+    const extra = Math.max(0, n[1] - 2) + Math.max(0, n[2] - 2) + Math.max(0, n[3] - 2) + Math.max(0, n[4] - 1);
+    if (n[0] + extra > 8) return `${name} has too many pieces: ${n[0]} pawns and ${extra} extra piece${extra > 1 ? 's' : ''} that could only come from promoted pawns.`;
+  }
+  const rows = board.split('/');
+  if (/p/i.test(rows[0] + rows[7])) return 'A pawn cannot stand on the first or last rank.';
+  return '';
+}
 export class Engine {
   // make(): returns a fresh worker. Used again if the engine ignores 'stop' (then it is restarted).
   constructor(make) {
@@ -121,7 +135,8 @@ export class Engine {
     this.waiters = [];
     this.opts = {};
     this.name = 'Stockfish';
-    this.w.onmessage = e => this._line(String(typeof e === 'string' ? e : e.data));
+    this.w.onerror = () => { if (this.w === worker && this.job && this.job.sent) this._crash('The engine stopped unexpectedly.'); };
+    this.w.onmessage = e => { if (this.w === worker) this._line(String(typeof e === 'string' ? e : e.data)); };
     this.ready = this._init();
     this.ready.then(() => { if (this.w === worker) this._started(); });
   }
@@ -150,6 +165,7 @@ export class Engine {
       this.waiters = this.waiters.filter(w => (w.pred(l) ? (w.res(l), false) : true));
       const j = this.job;
       if (!j) continue;
+      if (l.includes('CRITICAL ERROR')) { this._crash((/Reason: (?:Unsupported position\. )?(.*)/.exec(l) || [])[1] || l); return; }
       if (l.startsWith('info ')) {
         const info = parseInfo(l);
         if (!info || info.bound) continue;
@@ -169,9 +185,20 @@ export class Engine {
       }
     }
   }
+  // The engine gave up: answer the search with an error (so nobody waits for ever) and start a fresh engine.
+  _crash(reason) {
+    const j = this.job, w = this.w;
+    this.restarts++; this.job = null; this.stopping = false; this.waiters = [];
+    try { w.terminate && w.terminate(); } catch (e) {}
+    this._boot();
+    if (j) { j.error = reason; j.cancelled = !!j.wasStopped; j.lines = []; j.bestmove = null; j.resolve(j); }
+    this._start();
+  }
   // Search a position. Returns a promise of the finished job (job.cancelled when superseded).
   analyze({ fen, turn, depth = 18, multipv = 1, movetime, limit, nodes, moves, clear, onInfo }) { // nodes: work limit; moves: search only these; clear: forget earlier searches first; // limit: stop at this many ms even if the depth is not reached
-    if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); }
+    if (this.next) { this.next.cancelled = true; this.next.resolve(this.next); this.next = null; }
+    const bad = engineProblem(fen);
+    if (bad) { if (this.job) this._stopJob(); return Promise.resolve({ fen, turn, lines: [], depth: 0, bestmove: null, error: bad }); }
     let resolve; const p = new Promise(r => (resolve = r));
     this.next = { fen, turn, maxDepth: depth, multipv, movetime, limit, nodes, moves, clear, onInfo, resolve, lines: [], depth: 0 };
     if (this.job) this._stopJob();

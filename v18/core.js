@@ -262,11 +262,13 @@ export class Engine {
 // chess.com publishes its thresholds on "expected points" lost (1.00 = sure win, 0.00 = sure loss), but not its
 // rating-based expected-points curve. Here expected points = lichess win% / 100 (rating-independent).
 export const CLASSES = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
+// Thumbs up, drawn as a filled shape
+const THUMB = '<svg class="thumb" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 10.300h4v10.400h-4z"/><path d="M8.300 10.100 12 2.600c1.900 0 3 1.400 2.700 3.200L14.200 9h5.300c1.500 0 2.500 1.300 2.200 2.700l-1.700 7.100c-.3 1.200-1.300 1.900-2.400 1.900H8.300z"/></svg>';
 export const CLASS_INFO = {
   brilliant: { label: 'Brilliant', glyph: '!!', nag: '$3', color: '#1baca6' },
   great: { label: 'Great', glyph: '!', nag: '$1', color: '#5c8bb0' },
   best: { label: 'Best', glyph: '★', nag: '', color: '#81b64c' },
-  excellent: { label: 'Excellent', glyph: '✓', nag: '', color: '#81b64c' },
+  excellent: { label: 'Excellent', glyph: THUMB, nag: '', color: '#81b64c' },
   good: { label: 'Good', glyph: '✓', nag: '', color: '#95b776' },
   book: { label: 'Book', glyph: '≡', nag: '', color: '#a88865' },
   inaccuracy: { label: 'Inaccuracy', glyph: '?!', nag: '$6', color: '#f7c631' },

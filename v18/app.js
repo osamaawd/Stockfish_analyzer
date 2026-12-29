@@ -81,6 +81,7 @@ const cg = Chessground($('board'), {
   animation: { enabled: true, duration: 180 },
   highlight: { lastMove: true, check: true },
   movable: { free: false, color: 'white', showDests: true, events: { after: onUserMove } },
+  events: { select: () => onTouch() },
   premovable: { enabled: false },
   drawable: { enabled: true, visible: true },
 });
@@ -117,13 +118,16 @@ function shapes() {
   if (hint && hint.fen === fen) return [{ orig: hint.uci.slice(0, 2), dest: hint.uci.slice(2, 4), brush: 'green' }];
   if (X.on) return X.arrows;
   if (S.retry) return []; // no help while the user is looking for the better move
-  const bad = S.review && !S.var && S.ply ? S.ply - 1 : -1; // after a weak move: what would have been better
+  const bad = S.review && !inVar() && S.ply ? S.ply - 1 : -1; // after a weak move: what would have been better
   if (bad >= 0 && ERR.has(S.review.judg[bad]) && S.review.best[bad]) return [{ orig: S.review.best[bad].slice(0, 2), dest: S.review.best[bad].slice(2, 4), brush: 'green' }];
-  if (S.view !== 'normal' && !S.var) return []; // the review screen shows one arrow only: the better move
+  if (S.view === 'walk' && inVar()) { // own line: one arrow, the best move for the side to move
+    const u = (linePos(fen) || {}).best; return u ? [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: 'green' }] : [];
+  }
+  if (S.view !== 'normal') return []; // the review screen shows one arrow only: the better move
   if (!S.set.arrow) return [];
   const l = S.live && S.live.fen === fen && S.live.lines[0];
   if (l && l.pv[0]) return [{ orig: l.pv[0].slice(0, 2), dest: l.pv[0].slice(2, 4), brush: 'paleBlue' }];
-  const r = S.review, k = !S.var ? S.ply : -1;
+  const r = S.review, k = !inVar() ? S.ply : -1;
   if (r && k >= 0 && r.best[k]) return [{ orig: r.best[k].slice(0, 2), dest: r.best[k].slice(2, 4), brush: 'paleGreen' }];
   return [];
 }
@@ -152,11 +156,12 @@ function onUserMove(orig, dest) {
   if (S.retry && !S.var) { const g = S.moves[S.retry.k]; if (g.from === orig && g.to === dest && !g.promotion) { toast(`${g.san} is the move from the game. Try another one.`); syncBoard(); return; } }
   const p = new Chess(curFen()).get(orig);
   if (p && p.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
-    askPromo(p.color).then(pr => { if (!pr || (S.retry && !S.var && S.moves[S.retry.k].uci === orig + dest + pr) || !applyMove({ from: orig, to: dest, promotion: pr })) syncBoard(); else update(); });
+    askPromo(p.color).then(pr => { if (!pr || (S.retry && !S.var && S.moves[S.retry.k].uci === orig + dest + pr) || !applyMove({ from: orig, to: dest, promotion: pr })) syncBoard(); else moved(); });
     return;
   }
-  if (!applyMove({ from: orig, to: dest })) syncBoard(); else update();
+  if (!applyMove({ from: orig, to: dest })) syncBoard(); else moved();
 }
+const moved = () => { if (S.view === 'summary' && S.review) setView('walk'); else update(); }; // a move on the board opens the review board
 function askPromo(color) {
   const d = $('promo'), names = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
   for (const b of d.querySelectorAll('button[data-p]'))
@@ -180,7 +185,7 @@ $('bFirst').onclick = () => gotoPly(0);
 $('bLast').onclick = () => { if (S.var) { S.var.i = S.var.moves.length; update(); } else gotoPly(S.moves.length); };
 $('bPrev').onclick = () => go(-1);
 $('bNext').onclick = () => go(1);
-$('bBack').onclick = () => { if (S.var) gotoPly(S.var.base); };
+$('bBack').onclick = () => lineBack();
 $('bFlip').onclick = () => { S.orient = S.orient === 'white' ? 'black' : 'white'; store.set('orient', S.orient); syncBoard(); renderPlayers(); renderEvalBar(); };
 $('bEngine').onclick = () => {
   S.engineOn = !S.engineOn;
@@ -225,6 +230,88 @@ $('bBest').onclick = () => {
   $('bPlayBest').onclick = () => $('bBest').onclick();
   cg.setAutoShapes(shapes()); renderJudge();
 };
+// ---------- own line: moves that were not played in the game, judged like the game's own moves ----------
+// LINE: what Stockfish found for a position of such a line: { ev, best, pv, alt: value of the second-best move, if it was needed }
+const LINE = new Map();
+const lineDepth = () => Math.max(20, (S.review && S.review.deep) || 0);
+function linePos(fen) {
+  const key = lineDepth() + fen; if (LINE.has(key)) return LINE.get(key);
+  const t = terminalEval(new Chess(fen)), x = t ? { ev: t, best: null, pv: [] } : null;
+  if (x) LINE.set(key, x);
+  return x;
+}
+// Is the engine judging an own line now? On the review screen always; on the analysis board when it is free for it.
+const lineLive = () => !!(S.review && inVar() && !S.show && !S.retry && !engineFailed && !S.var.fail && (S.view === 'walk' || (S.view === 'normal' && S.engineOn && !X.on && !S.reviewing)));
+const baseFen = v => v.base ? S.moves[v.base - 1].after : S.startFen;
+// What to search next: first the two positions around the move on the board, then the rest of the line; and last,
+// where the best move was played, how good the second best was. Only that tells a Great move from a Best one.
+function lineNeed() {
+  if (early && early === curFen() && S.view === 'walk' && S.review && !inVar() && !S.show && !S.retry && !engineFailed && !linePos(early)) return { fen: early };
+  if (!lineLive()) return null;
+  const v = S.var, all = [baseFen(v), ...v.moves.map(m => m.after)], order = [v.i - 1, v.i, ...all.keys()];
+  const i = order.find(q => !linePos(all[q]));
+  if (i !== undefined) return { fen: all[i] };
+  const k = order.find(q => {
+    const m = v.moves[q], x = linePos(all[q]), prev = q ? v.moves[q - 1] : S.moves[v.base - 1];
+    return m && x.alt === undefined && x.best === m.uci && !(prev && prev.captured && prev.to === m.to) && EP(x.ev, m.color) >= 0.15;
+  });
+  return k === undefined ? null : { fen: all[k], not: linePos(all[k]).best };
+}
+// A touched piece on the review board often means an own move is coming: start with the position before it.
+let early = null;
+function onTouch() { if (S.view === 'walk' && S.review && !inVar() && !S.show && !S.retry) { early = curFen(); checkLine(); } }
+let lineJob = null;
+const checkLine = () => lineJob || (lineJob = runLine().finally(() => { lineJob = null; }));
+async function runLine() {
+  await loadBook();
+  for (let need, bad = 0; (need = lineNeed());) {
+    const { fen, not } = need, c = fen.split(' ')[1], x = linePos(fen), nodes = Math.round(1e6 * Math.max(1, 1.6 ** (S.review.depth - 14)) * (1 + (S.set.threads - 1) / 4)); // at least as much work as in the review
+    const ask = (depth, more) => engine.analyze({ fen, turn: c, depth, multipv: 1, limit: 6000, nodes, ...more });
+    if (not) { // a quick look first, and a full search only if the gap could be big enough
+      const moves = new Chess(fen).moves({ verbose: true }).map(uciM).filter(u => u !== not); let j = null;
+      if (moves.length) {
+        j = await ask(8, { moves });
+        if (!j.cancelled && j.lines[0] && EP(x.ev, c) - EP(evOf(j.lines[0]), c) >= 0.08) j = await ask(Math.max(14, S.review.depth), { moves });
+        if (j.cancelled) continue;
+      }
+      x.alt = j && j.lines[0] ? evOf(j.lines[0]) : null;
+    } else {
+      const j = await ask(lineDepth(), { onInfo: j => {
+        if (fen !== curFen() || !lineLive()) return;
+        S.live = j; if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; if (S.live && S.live.fen === curFen() && lineLive() && !linePos(S.live.fen)) renderLive(); }); }
+      } });
+      if (j.cancelled) continue; // the user went on: look again at what is needed
+      if (!j.lines[0]) { if (++bad > 2 && S.var) { S.var.fail = true; renderJudge(); } continue; }
+      if (LINE.size > 600) LINE.clear();
+      LINE.set(lineDepth() + fen, { ev: evOf(j.lines[0]), best: j.bestmove || j.lines[0].pv[0], pv: j.lines[0].pv.slice(0, 10) });
+    }
+    if (!lineLive()) continue;
+    const now = linePos(curFen()); if (now) { evNow = now.ev; renderEvalBar(); $('ebig').textContent = fmtEval(evNow); }
+    cg.setAutoShapes(shapes()); renderVar(); renderJudge();
+  }
+}
+// The moves behind the position shown with their results: the review itself, or the game up to the branch and then the own line.
+let lastTrack = {};
+function track(v = inVar() ? S.var : null) {
+  const r = S.review;
+  if (!r || !v || !v.moves.length) return r;
+  const line = [...S.moves.slice(0, v.base), ...v.moves], got = [baseFen(v), ...v.moves.map(m => m.after)].map(linePos);
+  const sig = [v.base, lineDepth(), !!BOOK, line.map(m => m.uci).join(' '), got.map(x => !x ? 0 : x.alt === undefined ? 1 : 2).join('')].join('|');
+  if (lastTrack.of === r && lastTrack.sig === sig) return lastTrack.t;
+  const cut = a => (a || []).slice(0, v.base), t = { line, evals: cut(r.evals), best: cut(r.best), pvs: cut(r.pvs), judg: cut(r.judg), depth: r.depth, deep: r.deep };
+  got.forEach((x, i) => { if (x) { t.evals[v.base + i] = x.ev; t.best[v.base + i] = x.best; t.pvs[v.base + i] = x.pv; } });
+  let book = S.startFen === START && !!BOOK && S.moves.slice(0, v.base).every(m => BOOK.p[epd(m.after)] !== undefined);
+  v.moves.forEach((m, i) => {
+    const k = v.base + i; book = book && BOOK.p[epd(m.after)] !== undefined;
+    if (got[i] && got[i + 1]) t.judg[k] = labelOf(m, got[i], got[i + 1], line[k - 1], t.judg[k - 1], book);
+  });
+  lastTrack = { of: r, sig, t };
+  return t;
+}
+const movesOf = r => r.line || S.moves;
+const at = () => (inVar() ? S.var.base + S.var.i : S.ply) - 1; // index of the move just played, in track()
+const lineBack = () => { const v = S.var; if (v) gotoPly(v.back !== undefined ? v.back : v.base); };
+
 // ---------- coach: one message about the position on the board ----------
 const WHAT = { brilliant: 'is brilliant', great: 'is a great move', best: 'is the best move', excellent: 'is excellent', good: 'is good',
   book: 'is a book move', inaccuracy: 'is an inaccuracy', mistake: 'is a mistake', miss: 'is a missed chance', blunder: 'is a blunder' };
@@ -234,9 +321,9 @@ const reasons = new WeakMap(); // review -> sentences already worked out
 // What the review knows about position i, in the form the explanations need.
 function rInfo(r, i) {
   const pv = r.pvs && r.pvs[i] && r.pvs[i].length && r.pvs[i][0] === r.best[i] ? r.pvs[i] : r.best[i] ? [r.best[i]] : [];
-  return { fen: i ? S.moves[i - 1].after : S.startFen, ev: r.evals[i], lines: pv.length ? [{ ...r.evals[i], pv }] : [] };
+  return { fen: i ? movesOf(r)[i - 1].after : S.startFen, ev: r.evals[i], lines: pv.length ? [{ ...r.evals[i], pv }] : [] };
 }
-const explained = (r, k) => explainMove(rInfo(r, k), S.moves[k].uci, rInfo(r, k + 1), null, null, { prev: S.moves[k - 1], book: r.judg[k] === 'book', cls: r.judg[k] });
+const explained = (r, k) => explainMove(rInfo(r, k), movesOf(r)[k].uci, rInfo(r, k + 1), null, null, { prev: movesOf(r)[k - 1], book: r.judg[k] === 'book', cls: r.judg[k] });
 function reasonFor(r, k) {
   if (!reasons.has(r)) reasons.set(r, []);
   const memo = reasons.get(r);
@@ -246,8 +333,17 @@ function reasonFor(r, k) {
   return memo[k] = t;
 }
 const evPill = (ev, live) => live && !ev ? '<span data-live class="cev">…</span>' : ev ? `<span${live ? ' data-live' : ''} class="cev ${ev.mate !== undefined ? (ev.mate > 0 ? '' : 'b') : ev.mateIn0 ? (ev.mateIn0 > 0 ? '' : 'b') : ev.cp < 0 ? 'b' : ''}">${fmtEval(ev)}</span>` : '<span></span>';
+const msg = (b, t, p, ev, live) => `${b}<h2>${t}</h2>${evPill(ev, live)}${p ? `<p>${p}</p>` : ''}`;
+// One judged move: its label, the reason, and what would have been better. more: added at the end.
+function moveMsg(r, k, more = '') {
+  const j = r.judg[k], m = movesOf(r)[k], bm = !['best', 'book', 'great', 'brilliant'].includes(j) && r.best[k] !== m.uci && r.best[k] ? sanLine(m.before, [r.best[k]], 1)[0] : null;
+  const extra = r.line ? '' : k === lastBook(r) && r.opening ? `The opening is the <b>${esc(r.opening.name)}</b>. This was the last known book move.`
+    : k === S.moves.length - 1 && S.headers.Termination ? `${esc(S.headers.Termination)}.`.replace(/\.\.$/, '.') : '';
+  const why = extra ? '' : reasonFor(r, k), better = bm ? `${ERR.has(j) ? 'Better was' : 'First choice:'} <b>${esc(bm.san)}</b>.` : '';
+  return msg(badge(j, true), `${esc(m.san)} ${WHAT[j]}`, [ERR.has(j) ? better + ' ' + (why || extra) : extra || why || better].join('').trim() + more, r.evals[k + 1]);
+}
 function coachHtml() {
-  const r = S.review, msg = (b, t, p, ev, live) => `${b}<h2>${t}</h2>${evPill(ev, live)}${p ? `<p>${p}</p>` : ''}`;
+  const r = S.review;
   if (S.show) { const h = S.show, x = h.steps[h.i]; return msg(x.badge ? badge(x.badge, true) : '<span class="cls big" style="background:#c9a227"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900c.6.5 1 1.200 1 2.100h5c0-.9.4-1.600 1-2.100A6 6 0 0 0 12 3z"/></svg></span>', `${x.title}${h.steps.length > 1 ? ` <small>${h.i + 1}/${h.steps.length}</small>` : ''}`, x.text, x.ev); }
   if (S.retry && !hint) {
     const q = S.retry, m = S.moves[q.k];
@@ -260,7 +356,13 @@ function coachHtml() {
   }
   if (hint) { const x = sanLine(hint.fen, [hint.uci], 1)[0]; return msg(badge('best', true), `Best move: ${esc(x ? x.san : hint.uci)}`, '<button data-c="play">Play it on the board</button>', evNow); }
   if (S.var && S.var.i) {
-    const v = S.var, m = v.moves[v.i - 1];
+    const v = S.var, m = v.moves[v.i - 1], t = track(), k = at();
+    if (t && t.judg[k]) {
+      const u = t.best[k + 1], now = u ? sanLine(m.after, [u], 1)[0] : null;
+      return moveMsg(t, k, now ? ` Best for ${sideOf(now.color)} now: <button data-c="now">${esc(now.san)}</button>.` : '');
+    }
+    if (v.fail) return msg('', 'No answer from Stockfish', '<button data-c="back">Back to the game</button>');
+    if (lineLive()) return msg('', `Checking ${esc(m.san)}…`, 'Stockfish compares your move with the best one.', evNow, true);
     return msg('', `${S.moves.length ? 'Your own line' : 'You played'}: ${esc(m.san)}`, S.moves.length ? '<button data-c="back">Back to the game</button>' : 'Tap Explain to learn what this move does.', S.engineOn ? evNow : null, S.engineOn);
   }
   if (!S.moves.length) return S.startFen === START ? msg('', 'Load a game to review', '<button data-c="last">Get my last chess.com game</button>, or play moves on the board.')
@@ -268,17 +370,13 @@ function coachHtml() {
     : msg('', 'Position loaded', `It is ${S.startFen.split(' ')[1] === 'w' ? 'White' : 'Black'}'s move. Tap Explain to see what matters here.`);
   if (!r) return S.reviewing ? msg('', 'Reviewing the game…', 'The first results appear in a few seconds.') : msg('', 'Ready to review', 'Tap Review and Stockfish will check every move of this game.');
   if (!S.ply) return msg('', r.partial ? 'First results' : 'Game review', `Accuracy: White <b>${r.acc.w != null ? r.acc.w.toFixed(1) + '%' : '–'}</b>, Black <b>${r.acc.b != null ? r.acc.b.toFixed(1) + '%' : '–'}</b>. Tap ${S.view === 'summary' ? 'Continue review' : 'Next'} to go through the moves.`);
-  const k = S.ply - 1, j = r.judg[k], m = S.moves[k], bm = !['best', 'book', 'great', 'brilliant'].includes(j) && r.best[k] !== m.uci && r.best[k] ? sanLine(m.before, [r.best[k]], 1)[0] : null;
-  const extra = k === lastBook(r) && r.opening ? `The opening is the <b>${esc(r.opening.name)}</b>. This was the last known book move.`
-    : k === S.moves.length - 1 && S.headers.Termination ? `${esc(S.headers.Termination)}.`.replace(/\.\.$/, '.') : '';
-  const why = extra ? '' : reasonFor(r, k), better = bm ? `${ERR.has(j) ? 'Better was' : 'First choice:'} <b>${esc(bm.san)}</b>.` : '';
-  return msg(badge(j, true), `${esc(m.san)} ${WHAT[j]}`, [ERR.has(j) ? better + ' ' + (why || extra) : extra || why || better].join('').trim(), r.evals[S.ply]);
+  return moveMsg(r, S.ply - 1);
 }
 function renderJudge() {
-  const r = S.review, k = !S.var && r && !S.retry ? S.ply - 1 : -1, x = S.show && S.show.steps[S.show.i];
+  const t = S.review && !S.retry ? track() : null, k = at(), x = S.show && S.show.steps[S.show.i];
   $('coach').innerHTML = coachHtml(); fitCoach();
   if (x) { if (x.mark) placeBadge(x.mark, x.markAs); else $('sqbadge').hidden = true; }
-  else if (k >= 0) placeBadge(S.moves[k], r.judg[k]);
+  else if (t && k >= 0 && t.judg[k]) placeBadge(movesOf(t)[k], t.judg[k]);
   else if (S.retry && S.var && S.retry.state !== 'wait') placeBadge(S.var.moves[0], { best: 'best', fine: 'excellent' }[S.retry.state] || 'mistake');
   else $('sqbadge').hidden = true;
   renderStrip(); renderActs();
@@ -297,44 +395,49 @@ function fitWalk() { document.body.classList.toggle('bignav', low.matches || (ph
 addEventListener('resize', () => { fitWalk(); fitCoach(); });
 $('coach').onclick = e => {
   const c = (e.target.closest('button[data-c]') || { dataset: {} }).dataset.c;
-  if (c === 'play') $('bBest').onclick(); else if (c === 'back') $('bBack').onclick(); else if (c === 'last') $('bCdc').onclick();
+  if (c === 'play') $('bBest').onclick(); else if (c === 'now') { const u = track().best[at() + 1]; if (u) playUcis([u]); } else if (c === 'back') $('bBack').onclick(); else if (c === 'last') $('bCdc').onclick();
 };
 
 // ---------- phone: moves in one row, and the four main buttons ----------
 let stripKey = '';
 function renderStrip() {
-  const box = $('strip'), r = S.review, mv = S.moves, key = mv.map(m => m.uci).join() + (r ? r.judg.join() : '');
+  const v = S.show ? S.show.var : S.retry ? null : S.var, own = v && v.moves.length ? v : null, r = own ? track(own) : S.review;
+  const mv = own ? [...S.moves.slice(0, own.base), ...own.moves] : S.moves, base = own ? own.base : mv.length, box = $('strip');
+  const key = [base, mv.map(m => m.uci).join(), r ? r.judg.join() : ''].join('|');
   if (key !== stripKey || !box.firstChild) {
-    stripKey = key; const lb = r ? lastBook(r) : -1, mark = k => r && (KEY.has(r.judg[k]) || k === lb);
-    box.innerHTML = mv.length ? mv.map((m, k) => (m.color === 'w' || !k ? `<span>${m.before.split(' ')[5]}${m.color === 'w' ? '.' : '…'}</span>` : '') +
-      `<button data-ply="${k + 1}"${mark(k) ? ` style="color:${CI[r.judg[k]].color}"` : ''}>${mark(k) ? badge(r.judg[k]) : ''}${esc(m.san)}</button>`).join('') : '<span>No moves yet</span>';
+    stripKey = key; const lb = r ? lastBook(r) : -1, mark = k => r && r.judg[k] && (k >= base || KEY.has(r.judg[k]) || k === lb);
+    box.innerHTML = mv.length ? mv.map((m, k) => (k === base && S.moves.length ? '<span class="own">Your line</span>' : '') + (m.color === 'w' || !k || k === base ? `<span>${m.before.split(' ')[5]}${m.color === 'w' ? '.' : '…'}</span>` : '') +
+      `<button ${k >= base ? `data-v="${k - base + 1}"` : `data-ply="${k + 1}"`}${mark(k) ? ` style="color:${CI[r.judg[k]].color}"` : ''}>${mark(k) ? badge(r.judg[k]) : ''}${esc(m.san)}</button>`).join('') : '<span>No moves yet</span>';
   }
-  const old = box.querySelector('.cur'), cur = S.ply ? box.querySelector(`[data-ply="${S.ply}"]`) : null;
+  const old = box.querySelector('.cur'), cur = own && own.i ? box.querySelector(`[data-v="${own.i}"]`) : (S.show ? S.show.ply : S.ply) ? box.querySelector(`[data-ply="${S.show ? S.show.ply : S.ply}"]`) : null;
   if (old && old !== cur) old.classList.remove('cur');
   if (cur) { cur.classList.add('cur'); box.scrollLeft = cur.offsetLeft - (box.clientWidth - cur.offsetWidth) / 2; } else box.scrollLeft = 0;
-  $('stPrev').disabled = !S.ply && !S.var; $('stNext').disabled = S.var ? S.var.i >= S.var.moves.length : S.ply >= mv.length;
+  $('stPrev').disabled = !S.ply && !S.var; $('stNext').disabled = S.var ? S.var.i >= S.var.moves.length : S.ply >= S.moves.length;
 }
-$('strip').onclick = e => { const b = e.target.closest('button[data-ply]'); if (b) gotoPly(+b.dataset.ply); };
+// Tapping a move: of the game, or of the own line.
+const toMove = e => { const b = e.target.closest('button[data-ply],button[data-v]'); if (!b) return; if (b.dataset.v && S.var) { S.var.i = +b.dataset.v; update(); } else gotoPly(+b.dataset.ply); };
+$('strip').onclick = toMove; $('vartxt').onclick = toMove;
 $('stPrev').onclick = () => go(-1);
 $('stNext').onclick = () => go(1);
 $('nPrev').onclick = () => go(-1);
 $('nNext').onclick = () => go(1);
-const canRetry = () => !!(S.review && !S.var && !S.retry && S.ply && ERR.has(S.review.judg[S.ply - 1]) && S.review.best[S.ply - 1]);
+const canRetry = () => !!(S.review && !inVar() && !S.retry && S.ply && ERR.has(S.review.judg[S.ply - 1]) && S.review.best[S.ply - 1]);
 // Key moves, where the Next button stops: the last book move, everything marked, and the end of the game.
 const lastBook = r => { let k = -1; while (r.judg[k + 1] === 'book') k++; return k; };
 const isStop = (r, k) => S.set.nextAll || KEY.has(r.judg[k]) || k === lastBook(r) || k === S.moves.length - 1;
 function nextStop() { const r = S.review; for (let k = S.ply; k < S.moves.length; k++) if (isStop(r, k)) return k + 1; return S.moves.length; }
 // The move the Best button is about: the one just played, never the coming one.
+const judged = () => S.retry ? S.review : track();
 function bestFor() {
-  const r = S.review; if (!r) return -1;
-  const k = S.retry ? S.retry.k : S.var ? (S.var.i === 1 ? S.var.base : -1) : S.ply - 1;
-  return k >= 0 && k < S.moves.length && r.best[k] ? k : -1;
+  const t = judged(); if (!t) return -1;
+  const k = S.retry ? S.retry.k : at();
+  return k >= 0 && t.best[k] && t.judg[k] ? k : -1;
 }
-const wasBest = k => (S.moves[k].uci === S.review.best[k] || /#$/.test(S.moves[k].san)) && !S.retry && !S.var;
+const wasBest = k => { const t = judged(), m = movesOf(t)[k]; return (m.uci === t.best[k] || /#$/.test(m.san)) && !S.retry; };
 function nextLabel() {
   if (S.retry) return S.retry.state === 'wrong' ? 'Try again' : 'Next';
   if (S.view === 'summary') return 'Continue review';
-  if (S.view === 'walk') return S.var ? 'Back to game' : S.ply >= S.moves.length ? 'Finish' : 'Next';
+  if (S.view === 'walk') return inVar() ? 'Back to game' : S.ply >= S.moves.length ? 'Finish' : 'Next';
   if (!S.moves.length && !S.var) return S.startFen === START ? 'Load' : 'Explain';
   return !S.review && !S.reviewing && !S.var && S.moves.length ? 'Review' : 'Next';
 }
@@ -342,7 +445,7 @@ function renderActs() {
   const l = nextLabel(), walk = S.view === 'walk', bk = bestFor(); $('aNext').textContent = l;
   $('aNext').disabled = l === 'Next' && !S.retry && !walk && (S.var ? S.var.i >= S.var.moves.length : S.ply >= S.moves.length);
   $('aRetry').disabled = !canRetry() && !S.retry; $('aRetry').setAttribute('aria-pressed', !!S.retry);
-  $('aExplain').setAttribute('aria-pressed', X.on); $('aExplain').disabled = walk && (!S.ply || !!S.var || !!S.retry);
+  $('aExplain').setAttribute('aria-pressed', X.on); $('aExplain').disabled = walk && (at() < 0 || !!S.retry || !judged().judg[at()]);
   $('aBest').disabled = walk && (bk < 0 || wasBest(bk));
   document.body.classList.toggle('showing', !!S.show);
   if (S.show) { $('sPrev').disabled = !S.show.i; $('sNextS').disabled = S.show.i >= S.show.steps.length - 1; }
@@ -354,7 +457,7 @@ const phone = matchMedia('(max-width:699px)'), low = matchMedia('(max-height:520
 const showPanel = () => { if (phone.matches && S.view === 'normal') document.querySelector('.tabs').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); };
 const showBoard = () => { if (phone.matches) scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); };
 $('aExplain').onclick = () => {
-  if (S.view !== 'normal') { if (S.view === 'summary') setView('walk'); if (S.ply) startExplain(S.ply - 1); return; }
+  if (S.view !== 'normal') { if (S.view === 'summary') setView('walk'); if (at() >= 0) startExplain(at()); return; }
   if (S.retry) endRetry();
   if (X.on && (!phone.matches || scrollY > 80)) { showTab('analysis'); showBoard(); } else { showTab('explain'); showPanel(); }
 };
@@ -362,7 +465,7 @@ $('aBest').onclick = () => {
   showBoard();
   const k = bestFor();
   if (k < 0) return $('bBest').onclick(); // no reviewed move here: the engine's best move for this position
-  if (wasBest(k)) return toast(`${S.moves[k].san} was already the best move`);
+  if (wasBest(k)) return toast(`${movesOf(judged())[k].san} was already the best move`);
   startBest(k);
 };
 $('aRetry').onclick = () => { if (S.retry) { const k = S.retry.k; S.retry = null; gotoPly(k + 1); } else if (canRetry()) startRetry(S.ply - 1); };
@@ -370,7 +473,7 @@ $('aNext').onclick = () => {
   const l = nextLabel();
   if (l === 'Continue review') return continueReview();
   if (l === 'Finish') return setView('summary');
-  if (l === 'Back to game') return gotoPly(S.var.base + 1);
+  if (l === 'Back to game') return lineBack();
   if (l === 'Try again') return startRetry(S.retry.k);
   if (S.retry) { const k = S.retry.k; S.retry = null; return gotoPly(k + 1); }
   if (S.view === 'walk') return gotoPly(nextStop());
@@ -382,34 +485,37 @@ $('aNext').onclick = () => {
 $('bGear').onclick = () => { if (!$('trainer').hidden) showTrainer(false); showTab('settings'); showPanel(); };
 
 // ---------- Best and Explain: a few steps on the board, closed with "Got it" ----------
-// S.show = { ply: where to return to, i, steps: [{ title, text, ev, badge, arrows, mark, markAs, at: moves of the shown line }] }
+// S.show = { ply: where to return to, var: the own line to return to, off: moves of S.var before the shown line (Best only), i, steps: [{ title, text, ev, badge, arrows, mark, markAs, at: moves of the shown line }] }
 const plain = t => t.replace(/<[^>]*>/g, '');
 const cap1 = t => t.charAt(0).toUpperCase() + t.slice(1);
 const sideOf = c => c === 'w' ? 'White' : 'Black';
 function startBest(k) {
-  const r = S.review, g = S.moves[k], u = r.best[k], pv = r.pvs && r.pvs[k] && r.pvs[k][0] === u ? r.pvs[k] : [u], line = [];
+  const r = judged(), mv = movesOf(r), g = mv[k], u = r.best[k], pv = r.pvs && r.pvs[k] && r.pvs[k][0] === u ? r.pvs[k] : [u], line = [];
   const c = new Chess(g.before);
   for (const x of pv.slice(0, 7)) { try { line.push(pack(c.move(uciToMove(x)))); } catch (e) { break; } }
   if (!line.length) return;
   const b = line[0], me = e => g.color === 'w' ? winPercent(e) : 100 - winPercent(e), end = terminalEval(new Chess(b.after));
   let t = '';
   try {
-    const e = explainMove(rInfo(r, k), u, { fen: b.after, ev: end || r.evals[k], lines: pv.length > 1 ? [{ ...r.evals[k], pv: pv.slice(1) }] : [] }, null, null, { prev: S.moves[k - 1], cls: 'best' });
+    const e = explainMove(rInfo(r, k), u, { fen: b.after, ev: end || r.evals[k], lines: pv.length > 1 ? [{ ...r.evals[k], pv: pv.slice(1) }] : [] }, null, null, { prev: mv[k - 1], cls: 'best' });
     t = e.why[0]; const more = e.why[1] && !/still worse/.test(e.why[1]) ? ' ' + e.why[1] : ''; if (plain(t + more).length < 90) t += more;
   } catch (e) {}
   const a = Math.round(me(r.evals[k])), z = Math.round(me(r.evals[k + 1]));
   const chance = ` ${sideOf(g.color)}'s winning chance stays at ${a}%. After ${esc(g.san)} it was ${z}%.`;
   if (a - z >= 2 && plain(t + chance).length < 185) t += chance;
-  const words = walk(g.before, pv, 7, S.moves[k - 1]);
+  const words = walk(g.before, pv, 7, mv[k - 1]);
   const steps = line.map((m, i) => i ? {
     title: `${words[i].num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)}`, text: `${sideOf(m.color)} ${m.color === g.color ? 'goes on' : 'answers'} with ${esc(m.san)}.${words[i].t ? ` It ${words[i].t}.` : ''}`, ev: r.evals[k], badge: 'best', arrows: [],
   } : { title: `${esc(m.san)} is best`, text: t.trim(), ev: end || r.evals[k], badge: 'best', arrows: [], mark: m, markAs: 'best' });
+  const own = S.retry ? null : S.var, off = r.line && k >= own.base ? k - own.base : 0;
   S.retry = null; hint = null; $('hint').hidden = true;
-  S.show = { ply: k + 1, i: 0, steps }; S.ply = k; S.var = { base: k, moves: line, i: 1 };
+  S.show = { ply: k + 1, var: own, off, i: 0, steps };
+  if (r.line && k >= own.base) S.var = { base: own.base, moves: [...own.moves.slice(0, off), ...line], i: off + 1 };
+  else { S.ply = k; S.var = { base: k, moves: line, i: 1 }; }
   update();
 }
 function startExplain(k) {
-  const r = S.review, m = S.moves[k]; if (!r) return;
+  const r = track(); if (!r) return; const m = movesOf(r)[k];
   let e; try { e = explained(r, k); } catch (x) { return toast('No explanation for this move'); }
   const arrow = (u, brush) => [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush }], reply = r.best[k + 1];
   const items = e.why.map(t => ({ t, a: e.bad && reply && t.includes(sanLine(m.after, [reply], 1)[0].san) ? arrow(reply, 'red') : [] }));
@@ -419,15 +525,17 @@ function startExplain(k) {
   // Short sentences share a page when they show the same arrows.
   const pages = [];
   for (const x of items) { const p = pages[pages.length - 1]; if (p && JSON.stringify(p.a) === JSON.stringify(x.a) && plain(p.t + x.t).length < 135) p.t += ' ' + x.t; else pages.push({ ...x }); }
-  S.show = { ply: k + 1, i: 0, steps: pages.map(p => ({ title: `Explaining ${esc(m.san)}`, text: p.t, ev: r.evals[k + 1], arrows: p.a, mark: m, markAs: r.judg[k] })) };
+  S.show = { ply: k + 1, var: S.var, i: 0, steps: pages.map(p => ({ title: `Explaining ${esc(m.san)}`, text: p.t, ev: r.evals[k + 1], arrows: p.a, mark: m, markAs: r.judg[k] })) };
   update();
 }
 function showStep(d) {
   const h = S.show; h.i = Math.max(0, Math.min(h.steps.length - 1, h.i + d));
-  if (S.var) S.var.i = h.i + 1;
+  if (h.off !== undefined) S.var.i = h.off + h.i + 1;
   update();
 }
-function endShow() { if (S.show) gotoPly(S.show.ply); }
+// Back to where Best or Explain was opened: a move of the game or of the own line.
+function dropShow() { const h = S.show; if (!h) return; S.show = null; S.var = h.var || null; S.ply = h.var ? h.var.base : h.ply; }
+function endShow() { if (S.show) { dropShow(); update(); } }
 $('sPrev').onclick = () => showStep(-1);
 $('sNextS').onclick = () => showStep(1);
 $('sDone').onclick = endShow;
@@ -439,7 +547,7 @@ let guard = false; // one extra history entry, so that the phone's Back button g
 function setView(v) {
   if (v !== 'normal' && !S.review && !S.reviewing) v = 'normal';
   if (v === 'walk' && !S.review) v = 'summary';
-  S.view = v; if (S.show) { S.ply = S.show.ply; S.show = null; S.var = null; }
+  S.view = v; dropShow();
   document.body.classList.remove('rv', 'rv-sum', 'rv-walk'); if (VIEW[v]) document.body.classList.add(...VIEW[v].split(' '));
   lockScroll();
   if (v !== 'normal') { scrollTo(0, 0); if (X.on || v === 'walk') showTab('analysis'); if (!guard) { try { history.pushState({ sfa: 1 }, ''); guard = true; } catch (e) {} } }
@@ -447,7 +555,7 @@ function setView(v) {
 }
 const lockScroll = () => document.documentElement.classList.toggle('rvlock', S.view === 'walk' ? phone.matches || low.matches : S.view === 'summary' && phone.matches);
 for (const q of [phone, low]) q.addEventListener('change', lockScroll);
-function rvBack() { if (S.show) return endShow(); if (S.retry) return $('aRetry').onclick(); setView(S.view === 'walk' ? 'summary' : 'normal'); }
+function rvBack() { if (S.show) return endShow(); if (S.retry) return $('aRetry').onclick(); if (S.view === 'walk' && inVar()) return lineBack(); setView(S.view === 'walk' ? 'summary' : 'normal'); }
 addEventListener('popstate', () => { guard = false; if (S.view !== 'normal') rvBack(); if (S.view !== 'normal' && !guard) { try { history.pushState({ sfa: 1 }, ''); guard = true; } catch (e) {} } });
 $('rvBack').onclick = rvBack;
 $('rvBoard').onclick = () => { setView('normal'); showTab('analysis'); };
@@ -513,14 +621,14 @@ function checkRetry(done) {
   const q = S.retry; document.body.classList.toggle('retry', !!q && (!S.var || q.state === 'wrong'));
   if (!q) return;
   if (!S.var) { if (S.ply !== q.k) S.retry = null; else q.state = 'ask'; document.body.classList.toggle('retry', !!S.retry); return; }
-  if (S.var.base !== q.k || S.var.i !== 1) { S.retry = null; document.body.classList.remove('retry'); return; }
+  if (S.var.base !== q.k || S.var.i !== 1) { S.var.back = q.k + 1; S.retry = null; document.body.classList.remove('retry'); return; }
   const m = S.var.moves[0], r = S.review, c = m.color, me = e => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100;
   if (q.uci !== m.uci) { q.uci = m.uci; q.state = 'wait'; q.off = false; q.ev = null; }
   if (q.state !== 'wait') return;
   if (m.uci === r.best[q.k]) { q.state = 'best'; q.ev = r.evals[q.k]; return; }
   const term = terminalEval(new Chess(m.after)), l = S.live && S.live.fen === m.after && S.live.lines[0];
   if (term) q.ev = term;
-  else if (!S.engineOn || engineFailed) { q.state = 'wrong'; q.off = true; return; }
+  else if ((!S.engineOn && S.view === 'normal') || engineFailed) { q.state = 'wrong'; q.off = true; return; }
   else if (l && (done || S.live.depth >= 17)) q.ev = { ...(l.mate !== undefined ? { mate: l.mate } : { cp: l.cp }) };
   else return;
   // Same limit as the label Good: less than 5 points of winning chance below the best move, and better than the game move.
@@ -533,7 +641,7 @@ function placeBadge(m, j) {
   const f = m.to.charCodeAt(0) - 97, rk = +m.to[1] - 1, white = S.orient === 'white';
   const col = white ? f : 7 - f, row = white ? 7 - rk : rk;
   sb.style.left = `min(calc(${(col + 1) * 12.5}% - 16px), calc(100% - 23px))`; sb.style.top = `calc(${row * 12.5}% - 6px)`;
-  sb.style.background = CI[j].color; sb.textContent = CI[j].glyph; sb.title = CI[j].label;
+  sb.style.background = CI[j].color; sb.innerHTML = CI[j].glyph; sb.title = CI[j].label;
 }
 
 function sanLine(fen, pv, max = 12) {
@@ -558,7 +666,7 @@ function renderMoves() {
     if (k >= mv.length) return '<span></span>';
     const g = r ? badge(r.judg[k]) : '';
     const ev = r ? `<span class="x">${fmtEval(r.evals[k + 1])}</span>` : '';
-    return `<button data-ply="${k + 1}" class="${!S.var && S.ply === k + 1 ? 'cur' : ''}"><span>${esc(mv[k].san)}${g}</span>${ev}</button>`;
+    return `<button data-ply="${k + 1}" class="${!inVar() && S.ply === k + 1 ? 'cur' : ''}"><span>${esc(mv[k].san)}${g}</span>${ev}</button>`;
   };
   if (startBlack) { html += `<span class="n">${num}.</span><button disabled>…</button>${cell(0)}`; i = 1; num++; }
   for (; i < mv.length; i += 2, num++) html += `<span class="n">${num}.</span>${cell(i)}${cell(i + 1)}`;
@@ -575,9 +683,9 @@ function renderVar() {
   const v = S.var;
   $('varbar').hidden = !v || !!S.show;
   if (!v) return;
-  const base = v.base ? S.moves[v.base - 1].after : S.startFen;
-  const ms = sanLine(base, v.moves.map(m => m.uci), 40);
-  $('vartxt').innerHTML = 'Variation: ' + ms.map((m, k) => (m.color === 'w' ? m.num + '.' : k === 0 ? m.num + '…' : '') + (k === v.i - 1 ? `<b>${esc(m.san)}</b>` : esc(m.san))).join(' ');
+  const t = track(v);
+  $('vartxt').innerHTML = `${S.moves.length ? 'Your line' : 'Moves'}: ` + sanLine(baseFen(v), v.moves.map(m => m.uci), 40).map((m, k) => (m.color === 'w' ? m.num + '. ' : k === 0 ? m.num + '… ' : '')
+    + `<button data-v="${k + 1}"${k === v.i - 1 ? ' class="cur"' : ''}>${esc(m.san)}${t ? badge(t.judg[v.base + k]) : ''}</button>`).join(' ');
 }
 
 function nameOf(c) {
@@ -907,16 +1015,22 @@ function terminalEval(c) {
 let liveToken = 0, rafPending = false;
 function analyzeCurrent() {
   const fen = curFen(), c = new Chess(fen), term = terminalEval(c);
-  const rv = S.review && !S.var ? S.review.evals[S.ply] : null;
-  evNow = S.show ? S.show.steps[S.show.i].ev : term || rv || null;
+  const rv = S.review && !inVar() ? S.review.evals[S.ply] : null;
+  evNow = S.show ? S.show.steps[S.show.i].ev : term || rv || (lineLive() && (linePos(fen) || {}).ev) || null;
   renderEvalBar();
-  if (S.show || (S.view !== 'normal' && !S.var)) { // everything shown here comes from the review
+  if (S.show || (S.view !== 'normal' && !inVar())) { // everything shown here comes from the review
     liveToken++; X.tok++; S.live = null; if (!S.reviewing) engine.stop();
     $('ebig').textContent = fmtEval(evNow); $('emeta').textContent = S.review ? `From the review, depth ${S.review.depth}` : ''; $('lines').innerHTML = '';
     cg.setAutoShapes(shapes()); return;
   }
   if (X.on && (S.reviewing || engineFailed)) { X.tok++; X.arrows = []; $('xPos').innerHTML = ''; $('xNow').innerHTML = `<p class="empty">${engineFailed ? 'The engine could not start, so there is no explanation.' : 'Stockfish is busy with the game review. The explanation comes right after it.'}</p>`; }
   if (X.on && !S.reviewing && !engineFailed) { liveToken++; explainNow(); return; }
+  if (lineLive() && (S.view !== 'normal' || lineNeed())) { // an own line: judge its moves first; the analysis board then goes on as usual
+    const token = ++liveToken; S.live = null;
+    $('ebig').textContent = evNow ? fmtEval(evNow) : '–'; $('emeta').textContent = 'Checking your line'; $('lines').innerHTML = ''; cg.setAutoShapes(shapes());
+    checkLine().then(() => { if (token === liveToken && S.view === 'normal') analyzeCurrent(); });
+    return;
+  }
   if (term) {
     liveToken++; if (!S.reviewing) engine.stop(); S.live = null;
     $('ebig').textContent = fmtEval(term);
@@ -924,7 +1038,7 @@ function analyzeCurrent() {
     $('lines').innerHTML = ''; cg.setAutoShapes([]);
     return;
   }
-  if (!S.engineOn || S.reviewing || engineFailed) {
+  if ((!S.engineOn && S.view === 'normal') || S.reviewing || engineFailed) {
     liveToken++; S.live = null;
     $('ebig').textContent = rv ? fmtEval(rv) : '–';
     $('emeta').textContent = S.reviewing ? 'Engine busy with the game review' : !S.engineOn ? 'Engine off' + (rv ? ` · review eval, depth ${S.review.depth}` : '') : 'Engine unavailable';
@@ -994,6 +1108,22 @@ function isSacrifice(fenBefore, fenAfter, pv, color) {
   for (const u of pv.slice(0, 2)) { try { c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch (e) { break; } }
   return material(c.board(), color) <= m0 - 2;
 }
+const evOf = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
+const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
+// The label of one move, by the same rules for the game and for own lines.
+// a, b: results for the positions before { ev, best, alt: second-best move } and after { ev, pv } the move.
+function labelOf(m, a, b, prev, prevLabel, book) {
+  const c = m.color, before = EP(a.ev, c), after = EP(b.ev, c), mate = /#$/.test(m.san);
+  return classifyMove({
+    before, after, alt: a.best !== m.uci ? after : a.alt ? EP(a.alt, c) : null,
+    isBest: a.best === m.uci || mate, // any checkmate is a best move
+    // the opening list also names lines that simply lose (Fool's Mate): those moves get their real label
+    book: !!book && !mate && before - after < 0.3, forced: new Chess(m.before).moves().length === 1,
+    sacrifice: isSacrifice(m.before, m.after, b.pv || [], c),
+    recapture: !!(prev && prev.captured && prev.to === m.to),
+    prevBad: ['mistake', 'blunder', 'miss'].includes(prevLabel),
+  });
+}
 // Engines used for a review: one per processor core unless chosen in Settings.
 const MAX_REVIEW = Math.min(32, CORES * 2);
 const reviewEngines = () => Math.max(1, Math.min(S.set.rworkers || Math.min(CORES, 16), MAX_REVIEW));
@@ -1045,8 +1175,7 @@ async function review(token) {
   if (token !== reviewToken) return;
   // Work limit per search, so that one very complicated position cannot hold up the whole review.
   const cap = Math.round(1e6 * Math.max(0.3, 1.6 ** (depth - 14))), deepCap = fast ? Math.round(cap * 0.4) : cap;
-  const ev = x => x.mate !== undefined ? { mate: x.mate } : { cp: x.cp };
-  const EP = (e, c) => c === 'w' ? winPercent(e) / 100 : 1 - winPercent(e) / 100; // expected points, mover's view
+  const ev = evOf;
   const uciOf = m => m.from + m.to + (m.promotion || '');
   // One search on engine eng; null if the review was cancelled.
   const search = async (eng, i, d, opt) => {
@@ -1102,16 +1231,8 @@ async function review(token) {
   const build = partial => {
     const judg = [];
     S.moves.forEach((m, k) => {
-      const c = m.color, pos = new Chess(fens[k]), prev = S.moves[k - 1];
-      judg[k] = classifyMove({
-        before: EP(evals[k], c), after: EP(evals[k + 1], c), alt: alts[k] ? EP(alts[k], c) : best[k] !== m.uci ? EP(evals[k + 1], c) : null,
-        isBest: best[k] === m.uci || /#$/.test(m.san), // any checkmate is a best move
-        // the opening list also names lines that simply lose (Fool's Mate): those moves get their real label
-        book: !!isBook[k] && !/#$/.test(m.san) && EP(evals[k], c) - EP(evals[k + 1], c) < 0.3, forced: pos.moves().length === 1,
-        sacrifice: isSacrifice(fens[k], fens[k + 1], pvs[k + 1] || [], c),
-        recapture: !!(prev && prev.captured && prev.to === m.to),
-        prevBad: !!(prev && ['mistake', 'blunder', 'miss'].includes(judg[k - 1])),
-      });
+      const prev = S.moves[k - 1];
+      judg[k] = labelOf(m, { ev: evals[k], best: best[k], alt: alts[k] }, { ev: evals[k + 1], pv: pvs[k + 1] }, prev, judg[k - 1], isBook[k]);
     });
     const wins = evals.map(winPercent);
     const r = { evals: evals.slice(), best: best.slice(), pvs: pvs.map(v => (v || []).slice(0, 10)), judg, wins, depth, deep, fast, workers, opening, rechecked: marked.size, acc: gameAccuracy(wins, S.moves[0].color) };
@@ -1473,8 +1594,8 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=17').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=18').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}
-window.__app = { setView, play: u => playUcis([u]), S, engine, loadText, gotoPly, runReview, pgnText };
+window.__app = { track, lineIdle: () => !lineJob, setView, play: u => playUcis([u]), S, engine, loadText, gotoPly, runReview, pgnText };

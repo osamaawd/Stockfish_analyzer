@@ -4,10 +4,10 @@
 //    SharedArrayBuffer, which the multi-threaded Stockfish build needs. Static hosts such as
 //    GitHub Pages cannot send these headers themselves, so the service worker adds them.
 //
-// Updates: the code lives in a folder per version (v17/...). A page therefore always gets the code it was made for,
+// Updates: the code lives in a folder per version (v18/...). A page therefore always gets the code it was made for,
 // whatever mix of old and new files is saved on the device. For a new release, make a new folder, change VERSION here and the
 // number in index.html, app.js and the register('sw.js?v=...') call.
-const VERSION = 'v17', CACHE = 'sfa-' + VERSION;
+const VERSION = 'v18', CACHE = 'sfa-' + VERSION;
 const FILES = ['./index.html', './trainer.html', ...['app', 'core', 'explain', 'vision', 'pieces', 'trainer', 'trainer-data', 'themes'].map(f => `./${VERSION}/${f}.js`), './manifest.webmanifest', './openings.json', './icon-192.png', './icon-512.png',
   './lib/chess.js', './lib/chessground.js', './lib/chessground.css', './fonts/fonts.css',
   './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-500-normal.woff2', './fonts/inter-latin-600-normal.woff2',

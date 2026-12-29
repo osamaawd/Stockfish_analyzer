@@ -56,6 +56,9 @@ Game review
   Tap a number or the graph to jump there. "Continue review" opens the board, one move at a time.
   Next goes to the next key move (Settings > Next button in the review: Every move); the arrows go move by move.
   Best plays the best move INSTEAD of the move on the board; Explain gives the reasons step by step; "Got it" closes them.
+  Your own line: play any move on the review board, for both sides. Stockfish gives every move its label (Best,
+  Excellent, Blunder and so on), and one arrow shows the best move for the side to move; its name in the message can
+  be tapped to play it. The row of moves shows "Your line". Best and Explain work there too. "Back to game" returns.
 
 Review screen
   Message on top (label, evaluation, reason), players with clock, accuracy and captured pieces, moves in one row.

@@ -297,6 +297,22 @@ const LESSON = {
   only: 'When one move is far better than the rest, there is a concrete reason. Find it before you move.'
 };
 
+// Why a move was a mistake, as one of these reasons. They are counted over many games, so each has its own habit to train.
+export const CAUSE = {
+  square:   { name: 'Put a piece where it can be taken', tip: 'Before you let go of a piece, check what attacks its new square. Look along the long lines too.', hint: 'Not every square is safe here. Check what the other side attacks before you choose.' },
+  attacked: { name: 'Left an attacked piece standing', tip: 'After every move of the other side, ask first: what does it attack now?', hint: 'One of your pieces is in danger. Find it first.' },
+  uncover:  { name: 'Moved away a protector or a blocker', tip: 'Before a piece leaves, ask what it protects and which line it closes.', hint: 'One of your pieces has a job here: it protects something or closes a line.' },
+  trade:    { name: 'Lost in a capture or trade', tip: 'Count all captures on the square to the end before you take.', hint: 'Count the captures to the end before you take something.' },
+  fork:     { name: 'Walked into a fork or pin', tip: 'Look for squares where one enemy piece can hit two of yours, most of all with check.', hint: 'The other side wants to attack two things at once. Do not allow it.' },
+  mate:     { name: 'Allowed a checkmate', tip: 'Before every move, look at all the checks the other side will have.', hint: 'Your king is in danger. Look at the checks of the other side.' },
+  missed:   { name: 'Missed a win of material', tip: 'Look at every capture and every check before you choose a quiet move.', hint: 'You can win something here. Look at captures and checks first.' },
+  noMate:   { name: 'Missed a checkmate', tip: 'When the enemy king is weak, follow every check to its end.', hint: 'The enemy king is weak. Follow every check to its end.' },
+  deep:     { name: 'Overlooked a longer combination', tip: 'When pieces touch each other, look two moves further: check, capture, threat.', hint: 'There is a combination in the position, a few moves long.' },
+  king:     { name: 'Left the king unsafe', tip: 'Castle early, and keep the pawns in front of your king at home.', hint: 'Think about your king first. Is it safe where it stands?' },
+  quiet:    { name: 'Weak plan, nothing lost at once', tip: 'When nothing is attacked, find your worst piece and give it a better square.', hint: 'No quick tactic here. Which of your pieces does nothing yet?' },
+};
+const far = r => 'bqr'.includes(r.piece) && Math.max(Math.abs(F(r.from) - F(r.to)), Math.abs(R(r.from) - R(r.to))) >= 4;
+
 // Full explanation of a move. b, a: engine info before and after; tb: the opponent's threat before the move;
 // ta: what the mover threatens afterwards. ctx: { book, prevBad }.
 export function explainMove(b, uci, a, tb, ta, ctx = {}) {
@@ -323,12 +339,13 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
     const ae = a.ev, be = b.ev;
     const r = reply && new Chess(a.fen).move(uciMove(reply)), rid = reply ? ideas(a.fen, reply, null, m).filter(x => x.w >= 50) : [];
     const bid = bestUci ? ideas(b.fen, bestUci, tb, ctx.prev) : [], big = bid.find(x => ['win', 'promo'].includes(x.k) && x.w >= 86);
+    const own = r && r.to === m.to && m.captured ? V[m.captured] : 0; // what the move itself captured there: an even trade is no loss
     let found = false;
     if (mated(ae) && !mated(be)) {
       why.push(ae.mate === 1 || ae.mate === -1 ? `It allows checkmate on the next move: <b>${r.san}</b>.` : `It allows a forced checkmate in ${Math.abs(ae.mate)}, starting with <b>${r.san}</b>.`);
       if (tb && tb.uci === reply) { why.push(`${SIDE[he]} was already threatening this, and ${m.san} does nothing against it.`); lesson = 'ignored'; } else lesson = 'mate';
       found = true;
-    } else if (r && r.captured && exchange(a.fen, r.to) > 0) {
+    } else if (r && r.captured && exchange(a.fen, r.to) > own) {
       const v = `${N[r.captured]} on ${r.to}`, x = `${N[r.piece]} on ${r.from}`;
       if (r.to === m.to) {
         const back = takers(r.after, r.to, me).length;
@@ -363,6 +380,33 @@ export function explainMove(b, uci, a, tb, ta, ctx = {}) {
       if (r && !why.join().includes(r.san)) why.push(`${SIDE[he]}'s best answer is <b>${r.san}</b>${rid.length && rid[0].w >= 36 ? `, which ${phrase(rid, 2)}` : ''}.`);
       lesson = 'slow';
     }
+    // The one reason that counts most, by the material that is really won or lost in Stockfish's lines.
+    // base: a piece that was just captured and can be taken back still counts as owned.
+    const base = prev && prev.captured ? Math.min(Math.max(bestEnd, m0), m0 + V[prev.captured]) : m0, L = base - mEnd, W = bestEnd - base;
+    const gain = r && r.captured ? Math.max(0, exchange(a.fen, r.to) - own) : 0, kinds = rid.map(x => x.k);
+    const double = kinds.some(k => ['fork', 'skewer', 'discover'].includes(k)) || (kinds.includes('pin') && kinds.includes('attack'));
+    const sharp = bid.some(x => ['win', 'promo', 'fork', 'skewer', 'discover', 'attack', 'back'].includes(x.k) && x.w >= 60);
+    const how = () => {
+      if (r.to === m.to) return m.captured ? 'trade' : 'square';
+      const pre = c0b(b.fen), could = pre.attackers(r.to, he).includes(r.from);
+      if (could && loose(b.fen, me).some(p => p.square === r.to)) return 'attacked';
+      if ((!could && between(m.from, r.from, r.to)) || pre.attackers(r.to, me).includes(m.from)) return 'uncover';
+      return double ? 'fork' : 'deep';
+    };
+    // the king: the best move was to castle, or the text above names the weaker king as the first thing that got worse
+    const kingIssue = () => (bestUci && new Chess(b.fen).move(uciMove(bestUci)).san.startsWith('O-O')) || /gets worse: [^,]*king/.test(why.join(' '));
+    const pinned = kinds.includes('pin') && !r.captured;
+    out.cause = mated(ae) && !mated(be) ? (Math.abs(ae.mate) > 3 && gain >= 3 ? how() : 'mate') // losing a piece comes first when the checkmate is still far away
+      : mating(be) && !mating(ae) && (Math.abs(be.mate) <= 3 || L < 2) ? 'noMate'
+      : W >= 2 && W >= L ? 'missed'
+      : gain && (L >= 1 || gain >= 2) ? how()
+      : double && loss >= 12 ? 'fork'
+      : L >= 2 ? (pinned ? 'fork' : 'deep')
+      : W >= 1 && sharp ? 'missed'
+      : L >= 1 && loss >= 20 ? 'deep'
+      : kingIssue() ? 'king' : 'quiet';
+    if (gain && far(r) && !['missed', 'noMate', 'quiet', 'king'].includes(out.cause)) out.far = true;
+    out.lost = Math.max(0, L); out.won = Math.max(0, W);
   } else {
     if (m.san.endsWith('#')) why.push('It is checkmate. The king is attacked, cannot move away, and nothing can block or capture.');
     else {

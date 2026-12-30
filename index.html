@@ -112,7 +112,7 @@ body.retry #lines,body.retry #ebig{visibility:hidden}
 @media(min-width:900px){.boardcol{max-width:calc(100vh - 352px)!important;min-width:min(100%,400px)}}
 @media(max-width:699px){
 body{padding-bottom:calc(118px + env(safe-area-inset-bottom))}
-.top{flex-wrap:nowrap!important;gap:4px;padding:4px 4px 4px 14px;min-height:48px}.top h1{flex:1!important;font-size:21px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top h1 i,.top h1 small{display:none}
+.top{flex-wrap:nowrap!important;gap:4px;padding:4px 4px 4px 14px;min-height:48px}.top h1{flex:1!important;font-size:21px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top h1 i,.top h1 small,.top h1 span{display:none}
 .top .swap{border-color:transparent;padding:0 8px;order:1}.top .gear{order:2}
 .top .status{font-size:12px;overflow:hidden;text-overflow:ellipsis;max-width:120px}.top .status.on{font-size:0;padding:4px;background:none}.top .status.on::before{margin:0;width:9px;height:9px}
 .layout{padding:0;gap:12px;display:block}
@@ -204,8 +204,9 @@ body.rv-walk #acts2{grid-template-columns:1fr}body.rv-walk #acts2 .arr{display:n
 }
 </style>
 <header class="top">
-  <h1><i style="font-style:normal">Stockfish </i>Game Analyzer <small id="engname">Stockfish 19</small></h1>
-  <button class="swap" id="bTrainer" aria-expanded="false">Opening trainer</button>
+  <h1><i style="font-style:normal">Stockfish </i><span>Game </span>Analyzer <small id="engname">Stockfish 19</small></h1>
+  <button class="swap" id="bMine">My games</button>
+  <button class="swap" id="bTrainer" aria-expanded="false"><span id="trTxt">Trainer</span><b class="due" id="mineDue" hidden></b></button>
   <span class="status" id="status">Loading engine…</span>
   <button class="gear" id="bGear" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
 </header>
@@ -439,13 +440,37 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--felt);color:#f1ecdf;padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 #toast.show{opacity:1}
 </style>
-<iframe id="trainer" title="Opening trainer" hidden></iframe>
+<iframe id="trainer" title="Trainer" hidden></iframe>
+<style>
+#mine{position:fixed;inset:0;z-index:45;background:var(--bg);display:flex;flex-direction:column}#mine[hidden]{display:none}
+#mine .rvtop{display:grid;flex:none}#mine .rvtop h1{margin:0}
+#mineBody{flex:1;overflow:auto;overscroll-behavior:contain;padding:14px max(12px,3vw) calc(28px + env(safe-area-inset-bottom))}
+.mc{max-width:1080px;margin:auto;columns:2 440px;column-gap:16px}
+.mbox{break-inside:avoid;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 16px;font-size:16px;line-height:1.5}
+.mbox h2{margin:0 0 8px}.mbox p{margin:0 0 10px}.mbox .note{margin:10px 0 0}
+.mbox select{min-height:44px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:16px;max-width:100%}
+.lnk{border:0;background:none;padding:4px 2px;color:var(--acc);font-weight:600;font-size:inherit;text-decoration:underline;cursor:pointer;display:inline-block}
+.due{display:inline-block;min-width:20px;padding:1px 6px;border-radius:11px;background:var(--go);color:#fff;font-size:12px;line-height:18px;text-align:center}.due[hidden]{display:none}
+.lnk.file{vertical-align:bottom}#bTrainer .due{margin-left:6px}
+.cs>button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;width:100%;border:0;background:none;text-align:left;padding:9px 0;min-height:52px;cursor:pointer;font-weight:600}
+.cs i,.ph i{height:10px;border-radius:5px;background:var(--chip);overflow:hidden}.cs i{grid-column:1/-1}.cs u,.ph u{display:block;height:100%;border-radius:5px;background:var(--acc)}
+.cs+.cs{border-top:1px solid var(--line)}.cs b,.ph b{font-variant-numeric:tabular-nums}
+.ex{padding:4px 0 14px}.ex .games{max-height:none;margin:0 0 10px}
+.ph{display:grid;grid-template-columns:148px minmax(0,1fr) 36px;gap:10px;align-items:center;padding:6px 0;font-size:15px}.ph b{text-align:right}
+.mg{max-height:none!important}.mg button{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:56px;font-size:15px}
+.mg .q{text-align:right;font-weight:600}.mg small{font-weight:400}.mg .rw{color:var(--best)}.mg .rl{color:var(--blun)}.mg .rd{color:var(--mute)}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;margin-top:10px;font-size:15px}.chk input{width:22px;height:22px;flex:none;accent-color:var(--felt)}
+</style>
+<section id="mine" aria-label="My games" hidden>
+  <header class="rvtop"><button class="gear" id="mineBack" aria-label="Back"><svg viewBox="0 0 24 24" style="stroke-linejoin:round"><path d="M20 12H5M11 5l-7 7 7 7"/></svg></button><h1>My games</h1></header>
+  <div id="mineBody"></div>
+</section>
 <div class="dlg" id="promo" hidden><div class="box"><p>Promote to</p><button data-p="q" aria-label="Queen"></button><button data-p="r" aria-label="Rook"></button><button data-p="b" aria-label="Bishop"></button><button data-p="n" aria-label="Knight"></button></div></div>
 <div class="dlg" id="userDlg" hidden><form class="ubox" id="userForm">
   <label for="userIn" style="font-weight:600">Your chess.com username</label>
   <input type="text" id="userIn" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. hikaru">
   <p class="note" style="margin:0">Your games are read from chess.com's public data, so no password is needed.</p>
-  <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="userCancel">Cancel</button><button class="btn" type="submit">Analyse</button></div>
+  <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="userCancel">Cancel</button><button class="btn" type="submit" id="userOk">Analyse</button></div>
 </form></div>
 <style>
 .edbox{background:var(--paper);border-radius:14px;padding:14px;width:min(96vw,440px);max-height:96vh;max-height:96dvh;overflow:auto;display:flex;flex-direction:column;gap:10px}.edbox>*{flex:none}
@@ -505,6 +530,6 @@ input[type=text]{width:100%;min-height:44px;border:1px solid var(--line);border-
   addEventListener('unhandledrejection', e => fail(String(e.reason && e.reason.message || e.reason)));
 }
 </script>
-<script type="module" src="v18/app.js"></script>
+<script type="module" src="v19/app.js"></script>
 </body>
 </html>

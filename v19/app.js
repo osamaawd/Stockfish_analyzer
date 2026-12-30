@@ -4,6 +4,7 @@ import { HINT, LIVE, applyLook, savedLook, saveLook } from './themes.js';
 import { toGrey, locate, readBoard, loadModel, interpret, flipMap } from './vision.js';
 import { explainMove, overview, toThreat, passFen, ideas, phrase, walk, standing, materialText, evFor } from './explain.js';
 import { Engine, fmtEval, winChances, winPercent, gameAccuracy, classifyMove, CLASSES, CLASS_INFO, material, engineProblem } from './core.js';
+import { setupMine } from './mine.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,10 +35,10 @@ async function loadBook() {
   return BOOK;
 }
 // Book moves: the unbroken run from the standard start that stays inside the opening list; and the opening's name.
-function bookInfo(B) {
-  const isBook = [], fens = S.moves.map(m => m.after);
+function bookInfo(B, moves = S.moves, startFen = S.startFen) {
+  const isBook = [], fens = moves.map(m => m.after);
   let name = null;
-  if (S.startFen === START) for (let k = 0; k < fens.length; k++) {
+  if (startFen === START) for (let k = 0; k < fens.length; k++) {
     const idx = B.p[epd(fens[k])];
     if (idx === undefined) break;
     isBook[k] = true;
@@ -194,7 +195,7 @@ $('bEngine').onclick = () => {
   update();
 };
 const DLG = ['promo', 'picDlg', 'edDlg', 'userDlg'];
-const busyElsewhere = () => !$('trainer').hidden || !$('busy').hidden || DLG.some(d => !$(d).hidden);
+const busyElsewhere = () => !$('trainer').hidden || !$('mine').hidden || !$('busy').hidden || DLG.some(d => !$(d).hidden);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { // closes the window on top
     const d = DLG.find(x => !$(x).hidden); if (!d) return;
@@ -550,16 +551,19 @@ function setView(v) {
   S.view = v; dropShow();
   document.body.classList.remove('rv', 'rv-sum', 'rv-walk'); if (VIEW[v]) document.body.classList.add(...VIEW[v].split(' '));
   lockScroll();
-  if (v !== 'normal') { scrollTo(0, 0); if (X.on || v === 'walk') showTab('analysis'); if (!guard) { try { history.pushState({ sfa: 1 }, ''); guard = true; } catch (e) {} } }
+  if (v !== 'normal') { scrollTo(0, 0); if (X.on || v === 'walk') showTab('analysis'); hold(); }
   fitWalk(); cg.redrawAll(); update(); renderSummary();
 }
 const lockScroll = () => document.documentElement.classList.toggle('rvlock', S.view === 'walk' ? phone.matches || low.matches : S.view === 'summary' && phone.matches);
 for (const q of [phone, low]) q.addEventListener('change', lockScroll);
-function rvBack() { if (S.show) return endShow(); if (S.retry) return $('aRetry').onclick(); if (S.view === 'walk' && inVar()) return lineBack(); setView(S.view === 'walk' ? 'summary' : 'normal'); }
-addEventListener('popstate', () => { guard = false; if (S.view !== 'normal') rvBack(); if (S.view !== 'normal' && !guard) { try { history.pushState({ sfa: 1 }, ''); guard = true; } catch (e) {} } });
+function rvBack() { if (S.show) return endShow(); if (S.retry) return $('aRetry').onclick(); if (S.view === 'walk' && inVar()) return lineBack();
+  if (S.fromMine === S.view) { S.fromMine = null; setView('normal'); return mine.open(); } // opened from My games: go back there
+  setView(S.view === 'walk' ? 'summary' : 'normal'); }
+const hold = () => { if (!guard && (S.view !== 'normal' || !$('mine').hidden || !$('trainer').hidden)) try { history.pushState({ sfa: 1 }, ''); guard = true; } catch (e) {} };
+addEventListener('popstate', () => { guard = false; if (!$('mine').hidden) mine.close(); else if (!$('trainer').hidden) showTrainer(false); else if (S.view !== 'normal') rvBack(); hold(); });
 $('rvBack').onclick = rvBack;
-$('rvBoard').onclick = () => { setView('normal'); showTab('analysis'); };
-$('rvGear').onclick = () => { setView('normal'); showTab('settings'); showPanel(); };
+$('rvBoard').onclick = () => { S.fromMine = null; setView('normal'); showTab('analysis'); };
+$('rvGear').onclick = () => { S.fromMine = null; setView('normal'); showTab('settings'); showPanel(); };
 function continueReview() { if (!S.review) return; if (!S.ply && !S.var) S.ply = 1; if (S.var) { S.ply = S.var.base; S.var = null; } S.retry = null; if (S.ply >= S.moves.length) S.ply = 1; setView('walk'); }
 
 // Which colour is the user? Known when the chess.com name in the settings is one of the players.
@@ -592,9 +596,10 @@ function renderSummary() {
       ${CLASSES.map(k => { const n = c => { const v = cnt(c, k); return `<button data-k="${k}" data-c="${c}" style="color:${CI[k].color}" aria-label="${CI[k].label}, ${sideOf(c)}: ${v}"${v ? '' : ' disabled'}>${v}</button>`; }; return `<span class="l">${CI[k].label}</span>${n('w')}${badge(k)}${n('b')}`; }).join('')}
     </div>
     ${r && r.opening ? `<p class="note" style="margin:12px 0 4px;font-size:14px">Opening: ${esc(r.opening.name)}</p>` : ''}
+    ${r && r.quick ? '<p class="note" style="margin:12px 0 4px;font-size:14px">This is the quick look from My games. <button class="lnk" id="svFull">Review it in full depth</button></p>' : ''}
     <div class="goon"><button id="svGo"${r ? '' : ' disabled'}>${r ? 'Continue review' : 'Reviewing…'}</button></div>`;
   box.scrollTop = keep;
-  $('svGo').onclick = continueReview;
+  $('svGo').onclick = continueReview; if ($('svFull')) $('svFull').onclick = runReview;
   const fig = $('svGraph'); if (!fig) return;
   const draw = () => {
     const W = fig.clientWidth, H = fig.clientHeight, n = r.wins.length - 1; if (!W || n < 1) return;
@@ -1140,14 +1145,40 @@ function takePool(count) {
   }
   return pool;
 }
-const warmUp = () => { if (!S.pool && !engineFailed && idlePool.length !== reviewEngines()) keepIdle(takePool(reviewEngines())); };
+const warmUp = () => { if (!S.pool && !engineFailed && !mine.study.st.on && idlePool.length !== reviewEngines()) keepIdle(takePool(reviewEngines())); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) dropIdle(); });
+
+// My games: the study of many games, the reasons of the mistakes, and the backup.
+const mine = setupMine({
+  $, esc, S, store, toast: t => toast(t), takePool, givePool: p => { if (p.length) keepIdle(p); }, reviewEngines, bookInfo, loadBook, labelOf, pack, splitGames: t => splitGames(t), tag: (g, k) => tag(g, k), CDC: 'https://api.chess.com/pub/player/', cdcJson: u => cdcJson(u),
+  terminalEval, installed: () => installed(), askUser: f => askUser(f), busy: () => S.reviewing || engineFailed, openStored, train,
+  opened: () => { if (!S.reviewing) { X.tok++; liveToken++; engine.stop(); } hold(); }, closed: () => update(),
+  badge: due => { S.due = due; $('mineDue').textContent = due; $('mineDue').hidden = !due || !$('trainer').hidden; },
+  // Settings from a backup: only known ones of the right kind, and only on a device where the app is still new.
+  takeSettings(b) {
+    const read = k => { try { return JSON.parse(b[k]); } catch (e) { return null; } }, from = read('sfa.set'), t = read('trainer'); let changed = false;
+    if (from && !S.set.cdcUser) {
+      const kinds = { depth: 'number', lines: 'number', hash: 'number', rdepth: 'number', studyN: 'number', studyKind: 'string', arrow: 'boolean', coords: 'boolean', rfast: 'boolean', nextAll: 'boolean', autoOpen: 'boolean', autoStudy: 'boolean' };
+      for (const [k, v] of Object.entries(kinds)) if (typeof from[k] === v) S.set[k] = from[k];
+      if (/^[A-Za-z0-9_-]{2,30}$/.test(from.cdcUser)) S.set.cdcUser = from.cdcUser;
+      store.set('set', S.set); if (['dark', 'light', 'auto'].includes(b['sfa-look'])) saveLook(b['sfa-look']); changed = true;
+    }
+    if (t && typeof t === 'object') try { // training results: keep the better one of both
+      const here = JSON.parse(localStorage.getItem('trainer') || '{}');
+      for (const k of ['lines', 'puz', 'win']) { here[k] = here[k] || {}; for (const [n, v] of Object.entries(t[k] || {})) if (typeof v === 'number' && /^[\w-]{1,40}$/.test(n)) here[k][n] = Math.max(here[k][n] || 0, v); }
+      localStorage.setItem('trainer', JSON.stringify(here));
+    } catch (e) {}
+    return changed;
+  },
+});
+$('bMine').onclick = () => mine.open();
 
 const cancelReview = () => {
   reviewToken++; engine.stop();
   if (S.pool) { S.pool.forEach(e => e.terminate()); S.pool = null; } S.reviewing = false;
   if (S.review && S.review.partial) S.review = null; // unfinished
   $('rprog').hidden = true; $('bReview').disabled = false; update(); renderReview(); if (S.view !== 'normal' && !S.review) setView('normal');
+  mine.tune();
 };
 async function runReview() {
   if (!S.moves.length) { toast('Load a game first'); return; }
@@ -1161,7 +1192,7 @@ async function runReview() {
 async function review(token) {
   const depth = +$('rDepth').value, fast = $('rMode').value === 'fast';
   S.set.rdepth = depth; S.set.rfast = fast; store.set('set', S.set);
-  S.reviewing = true; S.review = null; liveToken++; engine.stop();
+  S.reviewing = true; S.review = null; liveToken++; engine.stop(); mine.tune(); // the study of many games waits and hands over its engines
   $('rprog').hidden = false; $('bReview').disabled = true; $('rbar').style.width = '0';
   $('rtxt').textContent = 'Starting the engines';
   S.show = null; S.retry = null; S.var = null; S.ply = 0; renderReview(); setView('summary');
@@ -1288,7 +1319,8 @@ async function review(token) {
   S.pool = null; keepIdle(pool.filter(e => !e.dead));
   S.review = build(false);
   saveReviewCache();
-  S.reviewing = false;
+  S.reviewing = false; mine.tune();
+  mine.saveReview(S.pgn, S.headers, S.startFen, S.moves, S.review, myColor());
   $('rprog').hidden = true; $('bReview').disabled = false;
   update(); renderReview(); renderSummary();
   if (S.view !== 'summary') toast('Review finished');
@@ -1319,7 +1351,7 @@ function renderReview() {
       const m = S.moves[i], num = +m.before.split(' ')[5], bm = r.best[i] && sanLine(m.before, [r.best[i]], 1)[0];
       return `<button data-ply="${i + 1}">${badge(j)}<span><b style="color:${CI[j].color}">${CI[j].label}</b> ${num}${m.color === 'w' ? '.' : '…'} ${esc(m.san)} (${fmtEval(r.evals[i])} → ${fmtEval(r.evals[i + 1])})${bm && ERR.has(j) ? ` · best was <b>${esc(bm.san)}</b>` : ''}</span></button>`;
     }).join('') : '<p class="empty">No brilliant or great moves, and no inaccuracies, mistakes or blunders.</p>'}</div>
-    <p class="note">Depth ${r.depth}; ${r.rechecked} key positions re-checked at up to depth ${r.deep}${r.fast ? ' (fast mode)' : ''}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
+    <p class="note">Depth ${r.depth}; ${r.rechecked || 'the'} key positions re-checked at up to depth ${r.deep}${r.fast ? ' (fast mode)' : ''}. Move labels use chess.com's published thresholds on expected points lost (Excellent under 0.02, Good under 0.05, Inaccuracy under 0.10, Mistake under 0.20, Blunder above), measured with lichess's winning-chance curve, because chess.com does not publish its own rating-based curve; labels usually match chess.com but not always. Accuracy uses lichess's formula.</p>`;
   $('rOpen').onclick = () => setView('summary');
   out.querySelector('.km').onclick = e => { const b = e.target.closest('button[data-ply]'); if (b) { gotoPly(+b.dataset.ply); setView('walk'); } };
   const fig = $('graph'), svg = fig.querySelector('svg');
@@ -1349,7 +1381,8 @@ function isFen(t) { return /^\s*([pnbrqkPNBRQK1-8]+\/){7}[pnbrqkPNBRQK1-8]+\s+[w
 function resetGame(headers, startFen, moves) {
   reviewToken++; if (S.pool) { S.pool.forEach(e => e.terminate()); S.pool = null; } S.reviewing = false; $('rprog').hidden = true; $('bReview').disabled = false;
   S.headers = headers; S.startFen = startFen; S.moves = moves; S.ply = 0; S.var = null; S.review = null; S.live = null; S.retry = null; S.show = null; S.clocks = [];
-  if (S.view !== 'normal') setView('normal'); else update(); renderReview();
+  S.fromMine = null; S.pgn = '';
+  if (S.view !== 'normal') setView('normal'); else update(); renderReview(); mine.tune();
 }
 function loadFen(fen) {
   const part = fen.trim().split(/\s+/).slice(0, 6); // the last fields are often left out
@@ -1367,13 +1400,25 @@ function loadGame(pgn) {
   try { c.loadPgn(pgn, { strict: false }); } catch (e) { toast('Could not read the PGN: ' + e.message); return false; }
   const hist = c.history({ verbose: true }), headers = c.getHeaders();
   resetGame(headers, hist.length ? hist[0].before : c.fen(), hist.map(pack));
-  store.set('pgn', pgn);
+  store.set('pgn', pgn); S.pgn = pgn;
   // Clock times, if the PGN has them ([%clk 0:09:58]): clocks[k] = time left after move k.
   const said = new Map(c.getComments().map(x => [x.fen, x.comment]));
   S.clocks = S.moves.map(m => { const t = /%clk\s+(\d+):(\d+):(\d+)/.exec(said.get(m.after) || ''); return t ? +t[1] * 3600 + +t[2] * 60 + +t[3] : null; });
   renderPlayers();
   restoreReview();
   return true;
+}
+// A game from My games, with the review saved there. ply: open it at this move. back: the Back button returns to My games.
+function openStored(rec, ply, back) {
+  if (!loadGame(rec.pgn)) return;
+  renderGames([]); showTab('analysis');
+  const v = rec.rev;
+  if (v.judg.length === S.moves.length && (!S.review || !v.quick)) S.review = { ...v, wins: v.evals.map(winPercent), workers: 0, rechecked: 0 };
+  S.orient = rec.me === 'b' ? 'black' : 'white'; store.set('orient', S.orient);
+  syncBoard(); renderPlayers(); renderEvalBar(); update(); renderReview();
+  if (!S.review) return;
+  if (ply) { gotoPly(ply); setView('walk'); } else setView('summary');
+  if (back) S.fromMine = S.view;
 }
 function loadText(text) {
   const t = (text || '').trim();
@@ -1498,7 +1543,9 @@ async function analyseLastCdc(auto) {
     else $('cdcNote').textContent = e.message;
   } finally { cdcBusy = false; $('bCdc').disabled = false; $('bCdc').textContent = btnText; }
 }
-function askUser() {
+let afterUser = null; // what to do with the name; normally: analyse the last game
+function askUser(then) {
+  afterUser = typeof then === 'function' ? then : null; $('userOk').textContent = afterUser ? 'Save' : 'Analyse';
   const d = $('userDlg'); $('userIn').value = S.set.cdcUser || ''; d.hidden = false;
   setTimeout(() => $('userIn').focus(), 50);
 }
@@ -1506,11 +1553,11 @@ $('userForm').onsubmit = e => {
   e.preventDefault();
   const v = $('userIn').value.trim();
   if (!/^[A-Za-z0-9_-]{2,30}$/.test(v)) { toast('Enter a valid chess.com username'); return; }
-  S.set.cdcUser = v; store.set('set', S.set); $('userDlg').hidden = true; renderCdcButton(); analyseLastCdc();
+  S.set.cdcUser = v; store.set('set', S.set); $('userDlg').hidden = true; renderCdcButton(); if (afterUser) afterUser(); else analyseLastCdc();
 };
 $('userCancel').onclick = () => { $('userDlg').hidden = true; };
 $('bCdc').onclick = () => analyseLastCdc(false);
-$('bCdcUser').onclick = askUser;
+$('bCdcUser').onclick = () => askUser();
 function renderCdcButton() {
   $('bCdc').textContent = S.set.cdcUser ? `Analyse ${S.set.cdcUser}'s last chess.com game` : 'Analyse my last chess.com game';
   $('bCdcUser').hidden = !S.set.cdcUser;
@@ -1534,7 +1581,7 @@ $('sThreads').value = String(S.set.threads); $('sThreads').disabled = !MT;
 $('threadNote').textContent = MT ? `This device reports ${CORES} processor cores. More threads search faster but drain the battery faster.`
   : 'Multi-core is off here: it works in the installed version (GitHub Pages or Termux), not inside claude.ai or from a file.';
 $('sAuto').checked = S.set.autoOpen !== false;
-const tellTrainer = () => { const w = $('trainer').contentWindow; if (w && $('trainer').src) w.postMessage({ look: savedLook() }, '*'); };
+const tellTrainer = () => { const w = $('trainer').contentWindow; if (w && $('trainer').src) { w.postMessage({ look: savedLook(), ...(trainGo || {}) }, '*'); trainGo = null; } };
 $('trainer').addEventListener('load', tellTrainer);
 $('sLook').value = savedLook();
 $('sLook').onchange = e => { saveLook(e.target.value); applyLook(e.target.value); tellTrainer(); };
@@ -1557,25 +1604,37 @@ $('sAuto').onchange = e => { S.set.autoOpen = e.target.checked; saveSet(); };
 $('sArrow').onchange = e => { S.set.arrow = e.target.checked; saveSet(); cg.setAutoShapes(shapes()); };
 $('sCoords').onchange = e => { S.set.coords = e.target.checked; saveSet(); cg.set({ coordinates: S.set.coords }); cg.redrawAll(); };
 
-// ---------- opening trainer (its own page, shown inside the app) ----------
+// ---------- trainer (its own page, shown inside the app) ----------
+let trainGo = null, trainFromMine = false; // what the trainer should open first
 function showTrainer(on) {
   const f = $('trainer');
   if (on && !f.src) f.src = 'trainer.html';
   f.hidden = !on; placeTrainer();
-  if (on) { scrollTo(0, 0); document.querySelector('.top').style.cssText = 'position:relative;z-index:41'; if (!S.reviewing) { X.tok++; liveToken++; engine.stop(); } }
+  if (on) { scrollTo(0, 0); document.querySelector('.top').style.cssText = 'position:relative;z-index:41'; if (!S.reviewing) { X.tok++; liveToken++; engine.stop(); } hold(); }
   document.body.style.overflow = on ? 'hidden' : '';
-  $('bTrainer').textContent = on ? 'Back to analyzer' : 'Opening trainer'; $('bTrainer').setAttribute('aria-expanded', on);
-  if (!on) update();
+  const back = trainFromMine; if (!on) trainFromMine = false;
+  $('trTxt').textContent = on ? (back ? 'Back to My games' : 'Back to analyzer') : 'Trainer'; $('mineDue').hidden = on || !S.due; $('bMine').hidden = on; $('bTrainer').setAttribute('aria-expanded', on);
+  if (!on) { update(); if (back) mine.open(); }
 }
-$('bTrainer').onclick = () => showTrainer($('trainer').hidden);
+// The first time it opens on your own mistakes when some are due today.
+$('bTrainer').onclick = () => ($('trainer').hidden && !$('trainer').src && S.due ? train('') : showTrainer($('trainer').hidden));
+// Opens the trainer on the mistakes from your games; cause: only this kind of mistake.
+function train(cause, fromMine) {
+  if (S.view !== 'normal') setView('normal');
+  trainFromMine = !!fromMine; trainGo = { mistakes: cause || '' }; const ready = !!$('trainer').src; showTrainer(true); if (ready) tellTrainer();
+}
 function placeTrainer() { const h = document.querySelector('.top').offsetHeight + 'px', f = $('trainer'); f.style.top = h; f.style.setProperty('--tt', h); }
 addEventListener('resize', () => { if (!$('trainer').hidden) placeTrainer(); });
 addEventListener('message', e => {
-  if (e.source !== $('trainer').contentWindow || !e.data || typeof e.data.trainerFen !== 'string' || !isFen(e.data.trainerFen)) return;
-  showTrainer(false); if (loadFen(e.data.trainerFen)) { renderGames([]); showTab('explain'); }
+  if (e.source !== $('trainer').contentWindow || !e.data) return;
+  if (e.data.trainerCards) return mine.refresh();
+  if (typeof e.data.trainerGame === 'string') { trainFromMine = false; showTrainer(false); mine.openGame(e.data.trainerGame, +e.data.ply || 0, false); return; }
+  if (typeof e.data.trainerFen !== 'string' || !isFen(e.data.trainerFen)) return;
+  trainFromMine = false; showTrainer(false); if (loadFen(e.data.trainerFen)) { renderGames([]); showTab('explain'); }
 });
 
 // ---------- start ----------
+mine.refresh(); setTimeout(() => { if (!SHARED) mine.auto(); }, 12000);
 const saved = store.get('pgn', null);
 if (saved === '') resetGame({}, START, []);
 else if (saved && isFen(saved)) loadFen(saved);
@@ -1594,8 +1653,8 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=18').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=19').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}
-window.__app = { track, lineIdle: () => !lineJob, setView, play: u => playUcis([u]), S, engine, loadText, gotoPly, runReview, pgnText };
+window.__app = { mine, track, lineIdle: () => !lineJob, setView, play: u => playUcis([u]), S, engine, loadText, gotoPly, runReview, pgnText };

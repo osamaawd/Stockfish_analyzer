@@ -43,7 +43,7 @@ chess.com button
 Opening the app
   With a chess.com username saved (and "Open on my last chess.com game" on in Settings), the app
   fetches your newest game when it opens and reviews it; a game already reviewed shows its saved
-  review at once. Reviews of your last 12 games are kept on the device.
+  review at once. Reviews are kept on the device.
   Bulb button: shows the best move in the current position; tap it again to play it.
 
 Screenshot
@@ -68,9 +68,23 @@ Review screen
 Positions Stockfish refuses
   More than 8 pawns, or more extra pieces than promotions allow. The app says why and looks for a mate in 1 or 2 itself.
 
-Opening trainer
-  Button at the top: London System, Caro-Kann and Slav with a reason for every move, practice from memory,
-  puzzles, and winning positions to play out against Stockfish.
+My games (button at the top)
+  "Study" takes your last 20, 50 or 100 chess.com games (or a PGN file, for example from lichess) and reviews them one
+  after the other while the app is open. You can pause it or use the rest of the app meanwhile; every finished game is
+  saved. Then the page shows what costs you the most: the reasons of your big mistakes with examples, the part of the
+  game where they happen, winning positions that slipped away, and games lost on time. The study uses a quicker search
+  than a normal review; open a game and tap "Review it in full depth" for the full one.
+  The reasons come from fixed rules on Stockfish's lines. Most of them fit, but some are debatable: use the totals, not one label.
+
+Trainer (button at the top)
+  My mistakes: positions from your own games where you went wrong. Find a better move. A solved position comes back
+  after 1, 3, 7 and 21 days, then it is learned; after a wrong try or a hint it comes back tomorrow. 10 new ones a day.
+  Openings: London System, Caro-Kann and Slav with a reason for every move, and practice from memory.
+  Win it: winning positions to play out against Stockfish.
+
+Backup
+  My games > Backup. Games, cards and settings are saved only in the browser. "Save backup file" makes one file;
+  "Restore from file" adds it to what is there (nothing is deleted), also on another phone or computer.
 
 Explain tab
   Tap "Set up a position" to place pieces or paste a FEN, or open the tab during any game. Play a move
@@ -91,7 +105,7 @@ Speed
     Settings > Threads lets you choose how many cores to use.
 
 Files
-  index.html, app.js, core.js         the app
+  index.html, trainer.html, v19/      the app
   lib/                                board (chessground, GPL-3.0) and rules (chess.js, BSD-2)
   engine/                             Stockfish 19 Lite WebAssembly, single- and multi-threaded (GPL-3.0, see COPYING.txt)
   fonts/                              Inter and Barlow Condensed (SIL Open Font License)

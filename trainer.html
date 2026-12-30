@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chess opening trainer</title>
+<title>Chess trainer</title>
 <link rel="stylesheet" href="lib/chessground.css">
 <link rel="stylesheet" href="fonts/fonts.css">
 <style>
@@ -54,14 +54,15 @@ select{width:100%;min-height:46px;border-radius:8px;border:1px solid var(--line)
 ul{margin:8px 0;padding-left:20px}li{margin-bottom:5px}
 .dots{display:flex;flex-wrap:wrap;gap:5px}.dots button{width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:none;font-weight:600}
 .dots .ok{background:var(--acc);color:var(--bg)}.dots [aria-current=true]{outline:3px solid #d9a93a;outline-offset:1px}
+.pg{height:8px;border-radius:4px;background:var(--card);overflow:hidden;margin-top:10px}.pg i{display:block;height:100%;background:var(--acc)}
 .ask{padding-block:36px}.ask h2{font-size:34px}.ask ol{padding-left:22px;max-width:68ch}.ask li{margin-bottom:10px}
 @media(max-width:759px){.work{gap:0}.work>section+section{display:flex;flex-direction:column}#coach{order:-1;min-height:0}#under{order:-1;margin-bottom:18px}}
 a{color:var(--acc)}
 @media(max-width:400px){.embed nav{flex-wrap:nowrap}.embed nav button{padding-inline:8px;font-size:14px;white-space:nowrap}}.embed header h1{display:none}.embed header .in{padding-block:0 10px}
 </style></head><body>
 <script>if(parent!==window)document.documentElement.classList.add('embed')</script>
-<header><div class="in"><h1>Opening trainer</h1><nav aria-label="Training type">
-<button data-m="learn" aria-pressed="true">Openings</button><button data-m="puzzle" aria-pressed="false">Common mistakes</button><button data-m="win" aria-pressed="false">Win it</button></nav></div></header>
+<header><div class="in"><h1>Chess trainer</h1><nav aria-label="Training type">
+<button data-m="learn" aria-pressed="true">Openings</button><button data-m="puzzle" aria-pressed="false">My mistakes</button><button data-m="win" aria-pressed="false">Win it</button></nav></div></header>
 <main class="in work">
 <section class="left" aria-label="Board"><div id="board"></div><div class="row ctl" id="ctl"></div></section>
 <section aria-label="Coach"><div id="pick"></div><div id="coach" aria-live="polite"><h2>Loading the board</h2></div><div id="under"></div></section>
@@ -71,5 +72,5 @@ a{color:var(--acc)}
 <li><b>If I play this, what can he check or take?</b> Follow the long diagonals. A far-away bishop is easy to forget.</li>
 <li><b>What does my piece stop protecting when it leaves?</b> Watch for queens facing each other.</li></ol>
 <p>Save time by playing the first 8 moves from memory. Spend the time you save on moves 11 to 25.</p></div></section>
-<script type="module" src="v18/trainer.js"></script>
+<script type="module" src="v19/trainer.js"></script>
 </body></html>

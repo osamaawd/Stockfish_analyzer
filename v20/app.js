@@ -1165,7 +1165,7 @@ const mine = setupMine({
     }
     if (t && typeof t === 'object') try { // training results: keep the better one of both
       const here = JSON.parse(localStorage.getItem('trainer') || '{}');
-      for (const k of ['lines', 'puz', 'win']) { here[k] = here[k] || {}; for (const [n, v] of Object.entries(t[k] || {})) if (typeof v === 'number' && /^[\w-]{1,40}$/.test(n)) here[k][n] = Math.max(here[k][n] || 0, v); }
+      for (const k of ['lines', 'puz', 'win', 'storm']) { here[k] = here[k] || {}; for (const [n, v] of Object.entries(t[k] || {})) if (typeof v === 'number' && /^[\w-]{1,40}$/.test(n)) here[k][n] = Math.max(here[k][n] || 0, v); }
       localStorage.setItem('trainer', JSON.stringify(here));
     } catch (e) {}
     return changed;
@@ -1653,7 +1653,7 @@ try {
       try { if (sessionStorage.getItem('sfa.coiReload')) return; sessionStorage.setItem('sfa.coiReload', '1'); } catch (e) { return; }
       location.reload();
     };
-    navigator.serviceWorker.register('sw.js?v=19').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
+    navigator.serviceWorker.register('sw.js?v=20').then(() => { if (navigator.serviceWorker.controller) reloadOnce(); }).catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
   }
 } catch (e) {}

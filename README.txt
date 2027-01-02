@@ -77,9 +77,12 @@ My games (button at the top)
   The reasons come from fixed rules on Stockfish's lines. Most of them fit, but some are debatable: use the totals, not one label.
 
 Trainer (button at the top)
-  My mistakes: positions from your own games where you went wrong. Find a better move. A solved position comes back
+  Mistakes: positions from your own games where you went wrong. Find a better move. A solved position comes back
   after 1, 3, 7 and 21 days, then it is learned; after a wrong try or a hint it comes back tomorrow. 10 new ones a day.
   Openings: London System, Caro-Kann and Slav with a reason for every move, and practice from memory.
+  Pawn storm: how to defend when pawns run at your king or your pieces. 7 rules, then 9 kinds of storm
+  (6 when you play Black, 3 when you play White). Each has a lesson with a
+  reason for every move, positions to solve, and "Hold it": Stockfish storms, and you hold for 12 moves.
   Win it: winning positions to play out against Stockfish.
 
 Backup
@@ -105,7 +108,7 @@ Speed
     Settings > Threads lets you choose how many cores to use.
 
 Files
-  index.html, trainer.html, v19/      the app
+  index.html, trainer.html, v20/      the app
   lib/                                board (chessground, GPL-3.0) and rules (chess.js, BSD-2)
   engine/                             Stockfish 19 Lite WebAssembly, single- and multi-threaded (GPL-3.0, see COPYING.txt)
   fonts/                              Inter and Barlow Condensed (SIL Open Font License)

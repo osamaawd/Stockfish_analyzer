@@ -40,7 +40,7 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(0
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .b{min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-weight:600}
 .b.p{background:var(--felt);color:var(--on);border-color:var(--felt)}.b:disabled{opacity:.45;cursor:default}
-.ctl{margin-top:10px}.ctl .b{flex:1}
+#top select{margin-bottom:10px}.ctl{margin-top:10px}.ctl .b{flex:1}
 .ops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}
 .ops button{border:1px solid var(--line);background:none;border-radius:8px;padding:8px 6px;font-weight:600;min-height:52px;line-height:1.25;font-size:15px}
 .ops small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
@@ -58,13 +58,13 @@ ul{margin:8px 0;padding-left:20px}li{margin-bottom:5px}
 .ask{padding-block:36px}.ask h2{font-size:34px}.ask ol{padding-left:22px;max-width:68ch}.ask li{margin-bottom:10px}
 @media(max-width:759px){.work{gap:0}.work>section+section{display:flex;flex-direction:column}#coach{order:-1;min-height:0}#under{order:-1;margin-bottom:18px}}
 a{color:var(--acc)}
-@media(max-width:400px){.embed nav{flex-wrap:nowrap}.embed nav button{padding-inline:8px;font-size:14px;white-space:nowrap}}.embed header h1{display:none}.embed header .in{padding-block:0 10px}
+@media(max-width:400px){.embed nav{flex-wrap:nowrap}.embed nav button{padding-inline:clamp(3px,2vw,8px);font-size:14px;white-space:nowrap}.embed header .in{padding-inline:8px}.embed nav{gap:2px}}.embed header h1{display:none}.embed header .in{padding-block:0 10px}
 </style></head><body>
 <script>if(parent!==window)document.documentElement.classList.add('embed')</script>
 <header><div class="in"><h1>Chess trainer</h1><nav aria-label="Training type">
-<button data-m="learn" aria-pressed="true">Openings</button><button data-m="puzzle" aria-pressed="false">My mistakes</button><button data-m="win" aria-pressed="false">Win it</button></nav></div></header>
+<button data-m="learn" aria-pressed="true">Openings</button><button data-m="puzzle" aria-pressed="false">Mistakes</button><button data-m="storm" aria-pressed="false">Pawn storm</button><button data-m="win" aria-pressed="false">Win it</button></nav></div></header>
 <main class="in work">
-<section class="left" aria-label="Board"><div id="board"></div><div class="row ctl" id="ctl"></div></section>
+<section class="left" aria-label="Board"><div id="top"></div><div id="board"></div><div class="row ctl" id="ctl"></div></section>
 <section aria-label="Coach"><div id="pick"></div><div id="coach" aria-live="polite"><h2>Loading the board</h2></div><div id="under"></div></section>
 </main>
 <section class="ask"><div class="in"><h2>Three questions before every move after move 10</h2>
@@ -72,5 +72,5 @@ a{color:var(--acc)}
 <li><b>If I play this, what can he check or take?</b> Follow the long diagonals. A far-away bishop is easy to forget.</li>
 <li><b>What does my piece stop protecting when it leaves?</b> Watch for queens facing each other.</li></ol>
 <p>Save time by playing the first 8 moves from memory. Spend the time you save on moves 11 to 25.</p></div></section>
-<script type="module" src="v19/trainer.js"></script>
+<script type="module" src="v20/trainer.js"></script>
 </body></html>

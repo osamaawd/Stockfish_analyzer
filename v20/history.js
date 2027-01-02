@@ -122,9 +122,20 @@ export function schedule(card, right, now = Date.now()) {
   return c;
 }
 export const NEW_PER_DAY = 10;
+// Is a pawn storm running at the king of the side to move? At least two enemy pawns have crossed to rank 4 near the king,
+// one of them is in contact (rank 5), the king is still at home, and there are enough pieces for an attack.
+export function stormOn(fen) {
+  const [board, turn] = fen.split(' '), me = turn === 'w', king = me ? 'K' : 'k', pawn = me ? 'p' : 'P', at = []; let n = 0, kf = -1, kr = -1;
+  board.split('/').forEach((row, i) => { let f = 0; for (const ch of row) { if (ch >= '1' && ch <= '8') { f += +ch; continue; } if (ch === king) { kf = f; kr = i; } else if (ch === pawn) at.push([f, me ? i + 1 : 8 - i]); else if (!/[pk]/i.test(ch)) n++; f++; } });
+  if (n < 6 || (me ? kr < 6 : kr > 1) || (kf > 2 && kf < 5)) return false;
+  const near = at.filter(([f, r]) => (kf <= 2 ? f <= 3 : f >= 5) && Math.abs(f - kf) <= 2 && r >= 4);
+  return near.length >= 2 && near.some(([, r]) => r >= 5);
+}
+// cause: '' for all cards, '~storm' for positions with a pawn storm, or the reason of the mistake
+export const fits = (c, cause) => !cause || (cause === '~storm' ? stormOn(c.fen) : c.cause === cause);
 // Today's cards: first the ones to repeat, then new ones, the most expensive mistakes first.
 export function session(cards, cause, now = Date.now()) {
-  const pick = cards.filter(c => !cause || c.cause === cause), t0 = today(now);
+  const pick = cards.filter(c => fits(c, cause)), t0 = today(now);
   const startedToday = cards.filter(c => c.tries === 1 && c.last >= t0).length;
   const due = pick.filter(c => isDue(c, now)).sort((a, b) => a.due - b.due), fresh = pick.filter(isNew).sort((a, b) => (b.w0 - b.w1) - (a.w0 - a.w1) || b.t - a.t);
   return { due, fresh: fresh.slice(0, cause ? NEW_PER_DAY : Math.max(0, NEW_PER_DAY - startedToday)), waiting: fresh.length, learned: pick.filter(learned).length, later: pick.filter(c => c.due > now && !learned(c)).length, total: pick.length };
